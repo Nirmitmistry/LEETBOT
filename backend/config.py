@@ -46,7 +46,6 @@ class _Settings:
 
     @property
     def GEMINI_EMBEDDING_MODEL(self) -> str:
-        # Strip surrounding whitespace — .env values sometimes have trailing spaces
         return os.getenv("GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001").strip()
 
     @property
@@ -99,9 +98,6 @@ class _Settings:
     # ── Ingestion ─────────────────────────────────────────────────────────────
     @property
     def INGESTION_BATCH_SIZE(self) -> int:
-        # Default 10 problems/batch (~60 chunks) to stay under Gemini free-tier
-        # rate limit of 100 embedContent requests/minute.
-        # Increase to 50 if you have a paid API key.
         return int(os.getenv("INGESTION_BATCH_SIZE", "10"))
 
     # ── Reranker ──────────────────────────────────────────────────────────────
@@ -179,28 +175,16 @@ class _Settings:
 
     @property
     def REDIS_URL(self) -> str:
-        """
-        Redis connection URL.  Defaults to a local Redis instance.
-        Set to a Redis Cloud / ElastiCache URL in production.
-        """
         return os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
     @property
     def SEMANTIC_CACHE_THRESHOLD(self) -> float:
-        """
-        Minimum cosine similarity (0–1) for a cache hit.
-        Only queries with similarity ≥ this value trigger a cache return.
-        Default 0.92 — high precision, low false-positive rate.
-        """
+        """Minimum cosine similarity (0–1) for a cache hit. Default 0.92."""
         return float(os.getenv("SEMANTIC_CACHE_THRESHOLD", "0.92"))
 
     @property
     def SEMANTIC_CACHE_TTL_S(self) -> int:
-        """
-        TTL in seconds for cached hint entries.
-        Default: 7 days (604800 s).  Problem content / hints may be
-        refined over time, so entries should expire rather than live forever.
-        """
+        """TTL in seconds for cached hint entries. Default: 7 days."""
         return int(os.getenv("SEMANTIC_CACHE_TTL_S", "604800"))
 
 

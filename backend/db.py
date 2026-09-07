@@ -1,13 +1,4 @@
-"""
-Database connection helpers — MongoDB + ChromaDB.
 
-DEPLOYMENT NOTE (Render free tier):
-    Render's free-tier filesystem is *ephemeral*.  Any ChromaDB data written at
-    runtime disappears on the next deploy / restart.  For a demo deployment,
-    commit a small ``chroma_db/`` snapshot into the repo (``git add -f chroma_db``)
-    so it ships with the slug.  For production persistence, migrate to a hosted
-    vector store or a persistent-disk plan.
-"""
 
 import logging
 import os
@@ -40,7 +31,6 @@ async def connect_db() -> None:
         logger.error("MongoDB connection failed: %s", exc)
         raise
 
-    # ── Chroma ────────────────────────────────────────────────────────────────
     try:
         chroma_path = settings.CHROMA_PATH
         os.makedirs(chroma_path, exist_ok=True)
@@ -66,8 +56,7 @@ async def connect_db() -> None:
             settings.CHROMA_COLLECTION,
             count,
         )
-
-        # ── BM25 sparse index (built from the same Chroma corpus) ─────────────
+        
         if settings.HYBRID_RETRIEVAL:
             try:
                 from backend.rag.bm25_index import warm_bm25_index

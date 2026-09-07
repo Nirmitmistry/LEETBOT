@@ -134,28 +134,35 @@ def run(reingest: bool = False, problem_ids: list[int] | None = None) -> None:
     skipped = 0
     start_time = time.time()
 
-    cursor = mongo_collection.find(mongo_query)
-    batch_docs: list[dict] = []
-    batch_slugs: list[str] = []
+    # -----------------------------------------------------------------------
+    # Cursor strategy: materialise ALL _id values into a plain Python list
+    # up front using a short-lived cursor (no no_cursor_timeout — Atlas
+    # shared tiers disallow it).  After that, every per-batch fetch is a
+    # brand-new, short-lived query that completes in milliseconds — no
+    # cursor is ever open during the 65-second rate-limit sleeps.
+    # -----------------------------------------------------------------------
+    id_cursor = mongo_collection.find(
+        mongo_query, {"_id": 1}
+    )
+    try:
+        all_ids: list = [doc["_id"] for doc in id_cursor]
+    finally:
+        id_cursor.close()
 
-    for problem in cursor:
-        pid = str(problem["_id"])
-        slug = problem.get("slug", pid)
+    # Filter out already-indexed problems before building batches
+    if not reingest and existing_problem_ids:
+        all_ids = [oid for oid in all_ids if str(oid) not in existing_problem_ids]
+        skipped = total - len(all_ids)
 
-        if not reingest and pid in existing_problem_ids:
-            skipped += 1
-            continue
+    # Slice into fixed-size batches and fetch each one fresh from MongoDB.
+    # Each find() here opens and fully drains in one shot — no long-lived cursor.
+    batch_size = settings.INGESTION_BATCH_SIZE
+    for batch_start in range(0, len(all_ids), batch_size):
+        batch_ids = all_ids[batch_start: batch_start + batch_size]
 
-        batch_docs.append(problem)
-        batch_slugs.append(slug)
+        batch_docs  = list(mongo_collection.find({"_id": {"$in": batch_ids}}))
+        batch_slugs = [doc.get("slug", str(doc["_id"])) for doc in batch_docs]
 
-        if len(batch_docs) >= settings.INGESTION_BATCH_SIZE:
-            _process_batch(batch_docs, batch_slugs, vectorstore, processed, total)
-            processed += len(batch_docs)
-            batch_docs = []
-            batch_slugs = []
-
-    if batch_docs:
         _process_batch(batch_docs, batch_slugs, vectorstore, processed, total)
         processed += len(batch_docs)
 

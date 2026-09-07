@@ -7,20 +7,33 @@ doc_id matches before inserting the new ones.  This allows re-ingestion
 """
 
 from dotenv import load_dotenv
+import logging
+import chromadb
+import chromadb.config
 from langchain_chroma import Chroma
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_core.documents import Document
 
 load_dotenv()
 
+# chromadb 1.0.x has a broken telemetry client (capture() signature mismatch).
+# Suppress the resulting error logs — they are cosmetic and don't affect behaviour.
+logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
+
 from backend.config import settings  # noqa: E402
 
 
 def get_vectorstore(embedder: GoogleGenerativeAIEmbeddings) -> Chroma:
+    _settings = chromadb.config.Settings(
+        is_persistent=True,
+        persist_directory=settings.CHROMA_PATH,
+        anonymized_telemetry=False,
+    )
+    chroma_client = chromadb.Client(_settings)
     return Chroma(
+        client=chroma_client,
         collection_name=settings.CHROMA_COLLECTION,
         embedding_function=embedder,
-        persist_directory=settings.CHROMA_PATH,
         collection_metadata={"hnsw:space": "cosine"},
     )
 
