@@ -1,43 +1,10 @@
 """
-backend/rag/retriever.py — Parent-document retrieval for LEETBOT.
+backend/rag/retriever.py — Parent-document retrieval pipeline.
 
-Architecture
-------------
-Chroma stores *child chunks* (statement, constraints, example_N,
-editorial_approach_N, hint_N, solutions).  Each chunk carries a
-``problem_id`` metadata field that maps back to the full problem document
-in MongoDB.
-
-Retrieval flow
---------------
-1.  Dense retrieval from Chroma  →  top-K child chunks
-2.  Deduplicate by problem_id    →  collect unique parent IDs from the hits
-3.  Hydrate from MongoDB         →  fetch full problem docs for those IDs
-4.  Build enriched Documents     →  one Document per unique problem, with
-                                     page_content = full problem text, and
-                                     metadata = original chunk metadata
-                                     (preserves chunk_type / hint_stage for
-                                     downstream filtering)
-5.  Cross-encoder reranking      →  score hydrated docs against the query
-6.  Threshold filter + LitM sort →  ready for LLM context
-
-Why hydrate?
-------------
-Child chunks are intentionally small so the embedding captures a tight
-semantic signal (e.g. "constraints" or a single example).  But once
-retrieved, the LLM benefits from the *full* problem context rather than
-just the matching fragment.  Hydration brings back everything: statement,
-all examples, constraints, hints, editorial — giving the model maximum
-context while keeping retrieval precision high.
-
-Configuration (all via .env / config.py)
------------------------------------------
-RERANKER_BACKEND          local | cohere   (default: local)
-RERANKER_CANDIDATE_K      candidates from Chroma  (default: 25)
-RERANKER_TOP_N            docs kept after rerank  (default: 4)
-RERANKER_THRESHOLD        minimum rerank score    (default: -5.0)
-RERANKER_LOCAL_MODEL      sentence-transformers model id
-COHERE_API_KEY            required for cohere backend
+Flow: Chroma child-chunk retrieval → MongoDB hydration → cross-encoder rerank.
+Supports hybrid (dense + BM25 RRF) and query transformation (HyDE / multi-query).
+Config keys: RERANKER_BACKEND, RERANKER_CANDIDATE_K, RERANKER_TOP_N,
+             RERANKER_THRESHOLD, HYBRID_RETRIEVAL, QUERY_TRANSFORM.
 """
 
 from __future__ import annotations
@@ -194,17 +161,9 @@ def _hydrate_from_mongo(
     db: Database,
 ) -> list[Document]:
     """
-    Given a list of child-chunk Documents retrieved from Chroma, fetch the
-    corresponding full problem documents from MongoDB and return one hydrated
-    Document per *unique* problem_id.
-
-    The hydrated Document carries:
-      - page_content : full problem text (title + statement + examples + …)
-      - metadata     : metadata from the *highest-scoring* child chunk for
-                       that problem_id (preserves chunk_type, hint_stage, etc.)
-
-    Order of returned documents follows the order of first appearance in
-    chunk_hits so that Chroma's relevance ranking is preserved.
+    Fetch the parent problem doc from MongoDB for each unique problem_id in
+    chunk_hits, render the full text, and return one Document per problem.
+    Falls back to the child chunk if the parent is not found.
     """
     # Collect unique problem IDs while preserving order of first hit
     seen: dict[str, Document] = {}  # problem_id → representative child chunk
@@ -335,39 +294,13 @@ async def retrieve_and_rerank(
     use_query_transform: bool | None = None,
 ) -> list[Document]:
     """
-    Full parent-document retrieval pipeline with optional hybrid retrieval.
+    Hybrid or dense-only retrieval → MongoDB hydration → cross-encoder rerank.
 
-    Steps
-    -----
-    1.  Hybrid retrieval (dense Chroma + sparse BM25 via RRF) or dense-only
-        →  top-K child chunks (widened candidate set when hybrid is active)
-    2.  Hydrate from MongoDB         →  full problem documents
-    3.  Rerank hydrated docs         →  cross-encoder scored & filtered
-    4.  Return top-N for LLM context
+    Steps: (1) retrieve child chunks, (2) hydrate to full problem docs from
+    MongoDB, (3) rerank and return top-N for LLM context.
 
-    Parameters
-    ----------
-    query              : User query / problem description.
-    chroma             : Injected Chroma instance (from ``backend.db.get_chroma``).
-    db                 : Injected MongoDB Database (from ``backend.db.get_db``).
-    candidate_k        : Override for RERANKER_CANDIDATE_K (dense-only) or
-                         HYBRID_CANDIDATE_K (hybrid mode).
-    top_n              : Override for RERANKER_TOP_N.
-    threshold          : Override for RERANKER_THRESHOLD.
-    chroma_filter      : Metadata filter dict passed to Chroma
-                         (e.g. ``{"hint_stage": 0}`` to exclude hint/solution chunks).
-    use_hybrid         : Enable BM25 sparse leg + RRF fusion.
-                         Defaults to ``settings.HYBRID_RETRIEVAL``.
-                         Pass ``False`` explicitly to force dense-only for A/B testing.
-    use_query_transform: Enable HyDE / multi-query transformation.
-                         Defaults to ``settings.QUERY_TRANSFORM``.
-                         Pass ``False`` explicitly to disable for A/B testing.
-
-    Returns
-    -------
-    List of hydrated Document objects, reranked and reordered for the LLM.
-    Each document's ``page_content`` is the *full* problem text from MongoDB.
-    ``metadata["hydrated"]`` is ``True`` when hydration succeeded.
+    use_hybrid / use_query_transform default to settings values; pass False
+    explicitly to force dense-only / raw-query for A/B testing.
     """
     n = top_n if top_n is not None else settings.RERANKER_TOP_N
     thresh = threshold if threshold is not None else settings.RERANKER_THRESHOLD

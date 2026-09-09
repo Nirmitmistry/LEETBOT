@@ -39,33 +39,25 @@ class _Settings:
     def CHROMA_COLLECTION(self) -> str:
         return os.getenv("CHROMA_COLLECTION", "leetcode_chunks")
 
-    # ── Gemini ────────────────────────────────────────────────────────────────
+    # ── OpenAI (Embeddings only) ──────────────────────────────────────────────
+    @property
+    def OPENAI_API_KEY(self) -> str:
+        return _require("OPENAI_API_KEY")
+
+    @property
+    def OPENAI_EMBEDDING_MODEL(self) -> str:
+        """text-embedding-3-small (1536 dims) or text-embedding-3-large (3072 dims)."""
+        return os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
+
+    # ── Gemini (LLM only — chat, hints, complexity, recommendations) ──────────
     @property
     def GEMINI_API_KEY(self) -> str:
         return _require("GEMINI_API_KEY")
-
-    @property
-    def GEMINI_EMBEDDING_MODEL(self) -> str:
-        return os.getenv("GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001").strip()
-
-    @property
-    def GEMINI_EMBED_BATCH_SIZE(self) -> int:
-        return int(os.getenv("GEMINI_EMBED_BATCH_SIZE", "100"))
 
     # ── Gemini LLM ────────────────────────────────────────────────────────────
     @property
     def GEMINI_MODEL_NAME(self) -> str:
         return os.getenv("GEMINI_MODEL_NAME", "gemini-3.6-flash")
-
-    # ── OpenAI (optional — no longer used by ingestion or backend) ───────────
-    @property
-    def OPENAI_API_KEY(self) -> str:
-        """Optional. Not used by the ingestion or backend pipelines."""
-        return os.getenv("OPENAI_API_KEY", "")
-
-    @property
-    def OPENAI_EMBEDDING_MODEL(self) -> str:
-        return os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
 
     # ── JWT ───────────────────────────────────────────────────────────────────
     @property
@@ -123,15 +115,7 @@ class _Settings:
 
     @property
     def RERANKER_THRESHOLD(self) -> float:
-        """
-        Minimum rerank score to keep a chunk.
-        - Local CrossEncoder (BAAI/bge-reranker-large) outputs raw logits,
-          typically in the range [-10, 10]. A threshold of -5.0 drops clearly
-          irrelevant chunks while keeping anything marginally useful.
-        - Cohere Rerank returns scores in [0, 1]; a threshold of 0.05 is
-          similarly conservative.
-        Set per-backend in your .env file.
-        """
+        """Min rerank score to keep a chunk. Local logits: -5.0; Cohere [0,1]: use 0.05."""
         return float(os.getenv("RERANKER_THRESHOLD", "-5.0"))
 
     @property
@@ -147,28 +131,17 @@ class _Settings:
     # ── Hybrid retrieval ──────────────────────────────────────────────────────
     @property
     def HYBRID_RETRIEVAL(self) -> bool:
-        """
-        Enable BM25 sparse retrieval leg in addition to dense Chroma search.
-        Set to 'false' to fall back to dense-only (useful for A/B testing).
-        """
+        """Enable BM25 sparse leg alongside dense Chroma search. Set false for dense-only."""
         return os.getenv("HYBRID_RETRIEVAL", "true").lower() in ("1", "true", "yes")
 
     @property
     def QUERY_TRANSFORM(self) -> bool:
-        """
-        Enable query transformation (HyDE for vague queries, multi-query
-        reformulation for specific queries) before retrieval.
-        Set to 'false' to pass the raw query directly (useful for A/B testing).
-        """
+        """Enable HyDE / multi-query transformation before retrieval. Set false for raw query."""
         return os.getenv("QUERY_TRANSFORM", "true").lower() in ("1", "true", "yes")
 
     @property
     def HYBRID_CANDIDATE_K(self) -> int:
-        """
-        Total candidate documents returned by hybrid retrieval before reranking.
-        Should be larger than RERANKER_CANDIDATE_K to give the reranker more
-        material when both dense and sparse legs are active.
-        """
+        """Candidates from hybrid retrieval before reranking. Should exceed RERANKER_CANDIDATE_K."""
         return int(os.getenv("HYBRID_CANDIDATE_K", "30"))
 
     # ── Semantic cache (Redis + RedisVL) ──────────────────────────────────────

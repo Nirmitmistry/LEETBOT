@@ -1,13 +1,8 @@
 """
-backend/routers/hints.py — Hint delivery with SSE streaming and semantic caching.
+backend/routers/hints.py — Staged hint delivery with SSE streaming and semantic cache.
 
-POST  /hints/{slug}        — synchronous endpoint (contract unchanged)
-GET   /hints/{slug}/stream — SSE streaming, token-by-token via Gemini
-
-Both endpoints share HintSemanticCache (backend/rag/cache.py) keyed on
-(problem_id, stage). The POST endpoint checks the cache before falling through
-to MongoDB then LLM. The SSE endpoint always streams live on first request and
-writes to cache after the stream completes.
+POST  /hints/{slug}        — sync, checks HintSemanticCache before MongoDB/LLM
+GET   /hints/{slug}/stream — SSE token-by-token via Gemini, writes to cache on completion
 """
 
 from __future__ import annotations

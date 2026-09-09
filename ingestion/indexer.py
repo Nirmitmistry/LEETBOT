@@ -61,15 +61,23 @@ def upsert_documents(vectorstore: Chroma, documents: list[Document]) -> None:
 def get_existing_problem_ids(vectorstore: Chroma) -> set[str]:
     """
     Return the set of problem_ids already indexed in Chroma.
-    Used by run.py to decide which problems to skip or re-process.
+    Uses paginated fetches (500 per page) to avoid loading the entire
+    collection metadata into RAM in one shot — which hangs on large DBs.
     """
     try:
-        result = vectorstore._collection.get(include=["metadatas"])
-        return {
-            m["problem_id"]
-            for m in result.get("metadatas", [])
-            if m and "problem_id" in m
-        }
+        _PAGE_SIZE = 500
+        total = vectorstore._collection.count()
+        pids: set[str] = set()
+        offset = 0
+        while offset < total:
+            page = vectorstore._collection.get(
+                limit=_PAGE_SIZE, offset=offset, include=["metadatas"]
+            )
+            for m in page.get("metadatas", []):
+                if m and "problem_id" in m:
+                    pids.add(m["problem_id"])
+            offset += _PAGE_SIZE
+        return pids
     except Exception:
         return set()
 

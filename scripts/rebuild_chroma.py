@@ -70,7 +70,6 @@ def _validate(chroma_path: Path) -> bool:
     import chromadb
     from backend.rag.bm25_index import warm_bm25_index, is_ready
     from langchain_chroma import Chroma
-    from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
     print("\n=== Validation ===")
     ok = True
@@ -128,12 +127,15 @@ def _validate(chroma_path: Path) -> bool:
             sample = col.get(ids=[ids[0]], include=["embeddings"])
             dim = len(sample["embeddings"][0])
             print(f"  ✓ Embedding dimensions: {dim}")
-            # Warn if dimensions don't match expected Gemini output
-            # text-embedding-004 = 768, gemini-embedding-2 = 3072, text-embedding-3-small = 1536
-            if dim == 1536:
-                print("  ✗ ERROR: 1536-dim vectors detected — this is OpenAI text-embedding-3-small.")
-                print("    The backend uses Gemini embeddings. Re-ingestion with the Gemini embedder is required.")
+            # text-embedding-3-small = 1536 dims (correct)
+            # gemini-embedding-001   = 3072 dims (old — mismatch)
+            if dim == 3072:
+                print("  ✗ ERROR: 3072-dim vectors detected — these are old Gemini embeddings.")
+                print("    The backend now uses OpenAI text-embedding-3-small (1536 dims).")
+                print("    Delete chroma_db and re-run ingestion.")
                 ok = False
+            elif dim != 1536:
+                print(f"  ⚠ Unexpected dimension {dim} — expected 1536 for text-embedding-3-small")
     except Exception as exc:
         print(f"  ⚠ Could not check embedding dimensions: {exc}")
 
@@ -154,9 +156,10 @@ def _validate(chroma_path: Path) -> bool:
 
     # ── BM25 ──────────────────────────────────────────────────────────────────
     try:
-        embeddings = GoogleGenerativeAIEmbeddings(
-            model=settings.GEMINI_EMBEDDING_MODEL,
-            google_api_key=settings.GEMINI_API_KEY,
+        from langchain_openai import OpenAIEmbeddings
+        embeddings = OpenAIEmbeddings(
+            model=settings.OPENAI_EMBEDDING_MODEL,
+            openai_api_key=settings.OPENAI_API_KEY,
         )
         chroma_lc = Chroma(
             collection_name=settings.CHROMA_COLLECTION,

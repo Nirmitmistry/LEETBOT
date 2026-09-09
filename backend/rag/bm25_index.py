@@ -1,26 +1,9 @@
 """
-backend/rag/bm25_index.py — Sparse BM25 retrieval leg for hybrid search.
+backend/rag/bm25_index.py — In-process BM25 sparse retrieval for hybrid search.
 
-The BM25 index is built *in-process* from the same chunk corpus that lives in
-Chroma.  On startup (via ``warm_bm25_index``) we read every document out of
-Chroma's collection, tokenise the page_content, and fit a BM25Okapi model.
-The index is then kept in a module-level singleton so retrieval calls are
-O(1) lookup + O(k·vocab) scoring — no disk I/O per request.
-
-Sync strategy
--------------
-``warm_bm25_index(chroma)`` is called once from ``backend.db.connect_db``.
-If the Chroma collection is empty (e.g. fresh dev environment) the index is
-left as None and BM25 retrieval degrades gracefully to an empty result set.
-The index can be refreshed at any time by calling ``warm_bm25_index`` again
-(e.g. after an ingestion run) — it replaces the singleton atomically.
-
-Tokenisation
-------------
-We use a simple whitespace + punctuation split lowercased tokeniser.  This is
-intentionally lightweight — BM25 is the *lexical* complement to dense search;
-heavy NLP preprocessing is not needed here.  stop-word removal is omitted to
-keep dependencies minimal (rank_bm25 is already enough).
+On startup, warm_bm25_index() reads all Chroma documents, tokenises them, and
+fits a BM25Okapi singleton. Retrieval is then O(1) lookup + scoring — no I/O.
+Degrades gracefully (empty results) if the index hasn't been built yet.
 """
 
 from __future__ import annotations
@@ -60,15 +43,7 @@ def _tokenise(text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def warm_bm25_index(chroma: Chroma) -> int:
-    """
-    Build (or rebuild) the BM25 index from all documents in *chroma*.
-
-    Returns the number of documents indexed.  Thread-safe: replaces the
-    module-level singleton atomically under ``_bm25_lock``.
-
-    Called from ``backend.db.connect_db`` at startup, and can be called
-    again after ingestion to refresh the index without restarting the server.
-    """
+    """Build (or rebuild) the BM25 index from all Chroma documents. Returns doc count."""
     global _corpus, _bm25_model
 
     try:
@@ -127,22 +102,7 @@ def is_ready() -> bool:
 # ---------------------------------------------------------------------------
 
 def bm25_retrieve(query: str, k: int = 20) -> list[Document]:
-    """
-    Return the top-*k* Documents from the BM25 index for *query*.
-
-    Returns an empty list (rather than raising) if the index has not been
-    built yet, allowing graceful degradation to dense-only retrieval.
-
-    Parameters
-    ----------
-    query : The raw user query or a HyDE/multi-query expansion string.
-    k     : Maximum number of documents to return.
-
-    Returns
-    -------
-    List of Document objects ordered by descending BM25 score.
-    Documents with a score of 0.0 (no term overlap) are excluded.
-    """
+    """Return top-k Documents by BM25 score. Returns [] if index is not ready."""
     with _bm25_lock:
         model = _bm25_model
         corpus = _corpus

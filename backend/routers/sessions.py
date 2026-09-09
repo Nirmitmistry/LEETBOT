@@ -27,7 +27,6 @@ def create_session(
 ):
     user_id = current_user["user_id"]
 
-    # Return existing session if one already exists for this user+problem
     existing = db["hint_sessions"].find_one(
         {"slug": body.slug, "user_id": user_id})
     if existing:
@@ -42,7 +41,6 @@ def create_session(
     result = db["hint_sessions"].insert_one(doc)
     doc["_id"] = result.inserted_id
 
-    # Mark problem as attempted on session creation
     db["users"].update_one(
         {"_id": ObjectId(user_id)},
         {"$addToSet": {"attempted_problems": body.slug}},
@@ -56,7 +54,6 @@ def get_my_sessions(
     current_user: dict = Depends(get_current_user),
     db:           Database = Depends(get_db),
 ):
-    # Returns all sessions for the logged in user
     cursor = db["hint_sessions"].find({"user_id": current_user["user_id"]})
     return [_fmt(s) for s in cursor]
 
@@ -78,7 +75,6 @@ def get_session(
         raise HTTPException(
             status_code=404, detail=f"Session '{session_id}' not found")
 
-    # Make sure the session belongs to the requesting user
     if str(session["user_id"]) != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Not your session")
 

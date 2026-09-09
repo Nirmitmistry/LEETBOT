@@ -16,7 +16,7 @@ import logging
 from functools import lru_cache
 from typing import Optional
 
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_openai import OpenAIEmbeddings
 
 from backend.config import settings
 
@@ -79,7 +79,7 @@ def _get_semantic_cache(problem_id: str, stage: int):
             redis_client=redis_client,
             distance_threshold=1.0 - settings.SEMANTIC_CACHE_THRESHOLD,  # RedisVL uses distance, not similarity
             ttl=settings.SEMANTIC_CACHE_TTL_S,
-            vectorizer=_GeminiVectorizer(),
+            vectorizer=_OpenAIVectorizer(),
         )
         return cache
     except Exception as exc:
@@ -90,16 +90,16 @@ def _get_semantic_cache(problem_id: str, stage: int):
         return None
 
 
-class _GeminiVectorizer:
+class _OpenAIVectorizer:
     """
     Vectorizer shim satisfying RedisVL's interface (.embed, .dims)
-    backed by the Gemini embedding model configured in settings.
+    backed by the OpenAI embedding model configured in settings.
     """
 
     def __init__(self) -> None:
-        self._embedder = GoogleGenerativeAIEmbeddings(
-            model=settings.GEMINI_EMBEDDING_MODEL,
-            google_api_key=settings.GEMINI_API_KEY,
+        self._embedder = OpenAIEmbeddings(
+            model=settings.OPENAI_EMBEDDING_MODEL,
+            openai_api_key=settings.OPENAI_API_KEY,
         )
         self._dims: int | None = None
 

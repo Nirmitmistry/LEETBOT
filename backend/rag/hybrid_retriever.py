@@ -1,38 +1,10 @@
 """
 backend/rag/hybrid_retriever.py — Hybrid dense + sparse retrieval with RRF.
 
-Pipeline
---------
-1. Query transformation (optional, controlled by ``use_query_transform``):
-   - Vague query  → HyDE: one hypothetical answer text is embedded + BM25'd
-   - Normal query → Multi-query: 2-3 reformulations, each dense + BM25'd
-
-2. Dense retrieval (Chroma similarity_search) per transformed query variant.
-
-3. Sparse retrieval (BM25 from ``backend.rag.bm25_index``) per query variant.
-
-4. Reciprocal Rank Fusion across ALL result lists (dense + sparse, all
-   variants).  RRF score = Σ  1 / (k + rank_i)  for each unique document.
-   Deduplication is by ``doc_id`` metadata field (falls back to page_content
-   hash if absent).
-
-5. Return the top ``candidate_k`` documents by RRF score to the caller
-   (``retrieve_and_rerank`` in ``backend.rag.retriever``), which then runs
-   the cross-encoder reranker on this widened candidate set.
-
-Configuration flags (can be set per-request or globally via config)
--------------------------------------------------------------------
-use_hybrid         : bool  — enables BM25 leg (default: settings.HYBRID_RETRIEVAL)
-use_query_transform: bool  — enables HyDE/multi-query (default: settings.QUERY_TRANSFORM)
-candidate_k        : int   — total candidates to return for reranking (default: settings.HYBRID_CANDIDATE_K)
-
-Why RRF instead of score blending?
------------------------------------
-Dense cosine similarity scores and BM25 scores live on incompatible scales.
-Score normalisation and weighting require careful per-collection calibration
-and don't generalise across queries.  RRF depends only on *rank position*,
-making it parameter-free and consistently robust across score distributions.
-See: Cormack, Clarke & Buettcher (2009).
+Pipeline: optional query transform (HyDE / multi-query) → parallel Chroma
+dense + BM25 sparse searches per query variant → Reciprocal Rank Fusion.
+RRF is used over score blending because dense and BM25 scores are on
+incompatible scales; RRF depends only on rank position (Cormack et al., 2009).
 """
 
 from __future__ import annotations
@@ -62,13 +34,7 @@ _RRF_K = 60
 # ---------------------------------------------------------------------------
 
 def _doc_key(doc: Document) -> str:
-    """
-    Stable deduplication key for a Document.
-
-    Prefers ``doc_id`` from metadata (set by the ingestion chunker) because
-    it is a semantically meaningful stable identifier.  Falls back to a hash
-    of page_content so Documents without a doc_id are still deduplicated.
-    """
+    """Stable dedup key: prefers doc_id metadata, falls back to content hash."""
     doc_id = doc.metadata.get("doc_id")
     if doc_id:
         return str(doc_id)
@@ -76,15 +42,7 @@ def _doc_key(doc: Document) -> str:
 
 
 def _rrf_fuse(result_lists: list[list[Document]]) -> list[Document]:
-    """
-    Merge multiple ranked result lists using Reciprocal Rank Fusion.
-
-    Each list contributes  1 / (_RRF_K + rank)  to the RRF score of every
-    document it contains (rank is 1-indexed).  Documents are deduplicated by
-    ``_doc_key``; the highest-scoring representative is kept in the output.
-
-    Returns documents sorted by descending RRF score.
-    """
+    """Merge ranked lists with Reciprocal Rank Fusion; dedup by _doc_key."""
     scores: dict[str, float] = {}
     best_doc: dict[str, Document] = {}
 
@@ -144,27 +102,8 @@ async def hybrid_retrieve(
     chroma_filter: dict[str, Any] | None = None,
 ) -> list[Document]:
     """
-    Hybrid dense + sparse retrieval with optional query transformation.
-
-    This is the entry-point called by ``retrieve_and_rerank`` in
-    ``backend.rag.retriever``.  It returns a widened candidate set
-    (``candidate_k`` docs) for the downstream cross-encoder reranker.
-
-    Parameters
-    ----------
-    query               : Raw user query.
-    chroma              : Chroma instance (injected from ``backend.db``).
-    use_hybrid          : Enable BM25 sparse leg.  Defaults to
-                          ``settings.HYBRID_RETRIEVAL``.
-    use_query_transform : Enable HyDE / multi-query.  Defaults to
-                          ``settings.QUERY_TRANSFORM``.
-    candidate_k         : Total candidates to return.  Defaults to
-                          ``settings.HYBRID_CANDIDATE_K``.
-    chroma_filter       : Optional metadata filter forwarded to Chroma.
-
-    Returns
-    -------
-    List of unique Documents sorted by RRF score, capped at *candidate_k*.
+    Run hybrid dense + sparse retrieval and return up to candidate_k docs by RRF score.
+    Called by retrieve_and_rerank; results are passed to the cross-encoder reranker.
     """
     do_hybrid = use_hybrid if use_hybrid is not None else settings.HYBRID_RETRIEVAL
     do_transform = (
@@ -174,9 +113,7 @@ async def hybrid_retrieve(
     )
     k = candidate_k if candidate_k is not None else settings.HYBRID_CANDIDATE_K
 
-    # Per-leg fetch size: fetch more per leg so fusion has enough material.
-    # With N query variants each returning k docs, RRF naturally promotes
-    # consistently high-ranked docs over single-list flukes.
+    # Per-leg fetch size: fetch more so fusion has enough material.
     per_leg_k = max(k, 20)
 
     # ── Step 1: Build query list via transformation ──────────────────────────

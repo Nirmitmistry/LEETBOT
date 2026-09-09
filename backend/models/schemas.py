@@ -27,14 +27,6 @@ class ProblemDetail(ProblemSummary):
     similar_problem_ids: list[str] = []
 
 
-class SearchRequest(BaseModel):
-    query:      str = Field(..., min_length=3,
-                            json_schema_extra={"example": "two sum sliding window"})
-    top_k:      int = Field(5, ge=1, le=20)
-    difficulty: str | None = Field(
-        None, json_schema_extra={"example": "Medium"})
-
-
 class SearchResponse(BaseModel):
     results: list[ProblemSummary]
     query:   str
@@ -90,4 +82,4 @@ class RecommendRequest(BaseModel):
 class RecommendResponse(BaseModel):
     based_on:    str
     recommended: list[ProblemSummary]
-    reason:      str
+    reason:      str

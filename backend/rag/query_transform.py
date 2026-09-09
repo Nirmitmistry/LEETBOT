@@ -1,29 +1,10 @@
 """
 backend/rag/query_transform.py — Query transformation for hybrid retrieval.
 
-Two transformation strategies are provided:
-
-HyDE (Hypothetical Document Embedding)
-    Used when the query is *vague* — short (<6 words) or contains hedge words
-    like "stuck", "hint", "help", "don't get it".  The LLM is asked to write
-    a short *hypothetical answer* to the query; that synthetic text is then
-    embedded instead of the raw query.  The intuition: a hypothetical answer
-    lives in the same embedding neighbourhood as real answers, yielding better
-    dense retrieval than embedding a 3-word user message.
-
-Multi-Query
-    Used for more specific queries.  The LLM generates 2–3 semantically varied
-    reformulations of the question.  Dense and sparse retrieval are run
-    separately for each reformulation, and the result sets are merged with
-    Reciprocal Rank Fusion (RRF) in the calling pipeline.
-
-Both functions are async and call Gemini via the google-generativeai SDK,
-matching the existing LLM usage pattern in the project.
-
-Vague-query detection
----------------------
-``is_vague_query(text)`` is intentionally kept as a pure, deterministic
-function with no LLM call so it has zero latency overhead on the hot path.
+Vague queries (short or hedge-word) use HyDE: the LLM writes a hypothetical
+editorial answer which is then embedded/searched instead of the raw query.
+Specific queries use multi-query: 2–3 LLM reformulations are searched in
+parallel and fused via RRF. is_vague_query() is a pure heuristic — no LLM call.
 """
 
 from __future__ import annotations
@@ -52,15 +33,7 @@ _SHORT_WORD_THRESHOLD = 6  # fewer than this many words → treat as vague
 
 
 def is_vague_query(text: str) -> bool:
-    """
-    Return True when the query should use HyDE rather than multi-query.
-
-    A query is vague when it:
-    - Contains fewer than ``_SHORT_WORD_THRESHOLD`` whitespace-delimited words, OR
-    - Matches one of the hedge-word patterns above.
-
-    This is a fast, zero-cost check — no LLM call.
-    """
+    """Return True if the query should use HyDE (short or contains hedge words)."""
     word_count = len(text.split())
     if word_count < _SHORT_WORD_THRESHOLD:
         return True

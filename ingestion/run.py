@@ -34,22 +34,15 @@ from ingestion.chunker import chunk_problem
 from ingestion.embedder import get_embedder
 from ingestion.indexer import get_vectorstore, upsert_documents, collection_stats
 
-# Sanity-check: ensure the embedding model name is clean (no trailing spaces)
-_embed_model = settings.GEMINI_EMBEDDING_MODEL.strip()
-if _embed_model != settings.GEMINI_EMBEDDING_MODEL:
-    import os
-    os.environ["GEMINI_EMBEDDING_MODEL"] = _embed_model
-    print(f"  [warning] GEMINI_EMBEDDING_MODEL had leading/trailing spaces — stripped to '{_embed_model}'")
-
 # ---------------------------------------------------------------------------
-# Gemini free-tier rate limit: 100 requests/minute per model per user.
-# Each batch of 50 problems produces ~300 chunks, which langchain sends as
-# multiple embed_documents() calls in batches of GEMINI_EMBED_BATCH_SIZE.
-# We pause between problem-batches to stay under the per-minute cap.
+# OpenAI text-embedding-3-small has no daily quota.
+# Rate limit: 1,000,000 tokens/min — effectively unlimited for this dataset.
+# INGESTION_BATCH_DELAY_S defaults to 0; set to a non-zero value only if you
+# hit 429s on a low-tier OpenAI plan.
 # ---------------------------------------------------------------------------
 _BATCH_DELAY_S: float = float(
-    __import__("os").getenv("INGESTION_BATCH_DELAY_S", "65")
-)  # seconds to sleep between Chroma upsert batches; 65s safely under 100 req/min
+    __import__("os").getenv("INGESTION_BATCH_DELAY_S", "0")
+)  # seconds to sleep between Chroma upsert batches (0 = no delay for OpenAI)
 
 
 def _parse_args() -> argparse.Namespace:
@@ -110,16 +103,25 @@ def run(reingest: bool = False, problem_ids: list[int] | None = None) -> None:
     vectorstore = get_vectorstore(embedder)
     collection_stats(vectorstore)
 
-    # Build the set of already-indexed problem_ids (only needed in normal mode)
+    # Build the set of already-indexed problem_ids (only needed in normal mode).
+    # Use paginated fetches (PAGE_SIZE vectors at a time) to avoid loading the
+    # entire Chroma metadata into RAM in one shot — on a large collection this
+    # causes a multi-minute hang.
     existing_problem_ids: set[str] = set()
     if not reingest:
         try:
-            result = vectorstore._collection.get(include=["metadatas"])
-            existing_problem_ids = {
-                m["problem_id"]
-                for m in result.get("metadatas", [])
-                if m and "problem_id" in m
-            }
+            _PAGE_SIZE = 500
+            _total_vecs = vectorstore._collection.count()
+            print(f"      Scanning {_total_vecs:,} existing vectors for indexed problem IDs…")
+            _offset = 0
+            while _offset < _total_vecs:
+                _page = vectorstore._collection.get(
+                    limit=_PAGE_SIZE, offset=_offset, include=["metadatas"]
+                )
+                for _m in _page.get("metadatas", []):
+                    if _m and "problem_id" in _m:
+                        existing_problem_ids.add(_m["problem_id"])
+                _offset += _PAGE_SIZE
             if existing_problem_ids:
                 print(
                     f"      Found {len(existing_problem_ids):,} already-indexed problem IDs "
@@ -193,20 +195,36 @@ def _process_batch(
     if not all_chunks:
         return
 
-    try:
-        upsert_documents(vectorstore, all_chunks)
-        end = min(processed + len(batch_docs), total)
-        print(
-            f"  Indexed problems {processed + 1}–{end}/{total} "
-            f"({len(all_chunks)} chunks upserted)"
-        )
-        # Rate-limit guard: pause so we don't exceed Gemini free-tier quota
-        # (100 embedContent requests/min). Skip delay after the final batch.
-        if end < total and _BATCH_DELAY_S > 0:
-            print(f"  [rate limit] sleeping {_BATCH_DELAY_S:.0f}s …")
-            time.sleep(_BATCH_DELAY_S)
-    except Exception as e:
-        print(f"  [upsert error] batch starting at {processed + 1}: {e}")
+    import re as _re
+    _MAX_RETRIES = 3
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            upsert_documents(vectorstore, all_chunks)
+            end = min(processed + len(batch_docs), total)
+            print(
+                f"  Indexed problems {processed + 1}–{end}/{total} "
+                f"({len(all_chunks)} chunks upserted)"
+            )
+            # Rate-limit guard: pause so we don't exceed Gemini free-tier quota
+            # (100 embedContent requests/min). Skip delay after the final batch.
+            if end < total and _BATCH_DELAY_S > 0:
+                print(f"  [rate limit] sleeping {_BATCH_DELAY_S:.0f}s …")
+                time.sleep(_BATCH_DELAY_S)
+            break  # success — exit retry loop
+        except Exception as e:
+            err_str = str(e)
+            _m = _re.search(r"'retryDelay':\s*'(\d+)s'", err_str)
+            is_quota = "RESOURCE_EXHAUSTED" in err_str or "429" in err_str
+            if is_quota and attempt < _MAX_RETRIES:
+                wait_s = int(_m.group(1)) + 5 if _m else 65
+                print(
+                    f"  [quota 429] batch at {processed + 1} — "
+                    f"waiting {wait_s}s then retrying "
+                    f"(attempt {attempt}/{_MAX_RETRIES})…"
+                )
+                time.sleep(wait_s)
+            else:
+                print(f"  [upsert error] batch starting at {processed + 1}: {e}")
 
 
 if __name__ == "__main__":

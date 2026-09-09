@@ -86,20 +86,14 @@ LEETBOT/
 │   ├── indexer.py            # Upserts embeddings into Chroma
 │   └── run.py                # Batched pipeline (default 10 problems/batch)
 │
-├── data/
-│   ├── clean/                # 3,226 cleaned problem JSON files
-│   └── raw/                  # 3,226 raw scraped problem JSON files
-│
 ├── frontend/                 # React SPA
 │   ├── src/                  # Components, pages, API utilities
 │   ├── package.json
 │   └── vite.config.js
 │
-├── Dockerfile
-├── docker-compose.yml        # Runs backend with a persisted Chroma volume
-├── render.yaml               # One-click Render.com deployment config
-├── Procfile                  # Heroku / Railway start command
+├── render.yaml               # Render.com deployment config
 ├── requirements.txt
+├── runtime.txt
 └── .env.example
 ```
 
@@ -255,36 +249,30 @@ Full interactive docs at `/docs` (Swagger UI) when running locally.
 
 ---
 
-## Docker
-
-```bash
-docker-compose up --build
-```
-
-Runs the backend on port 8000 with a named volume persisting Chroma data across restarts.
-
----
-
 ## Deployment
 
-**Backend (Render / Railway)**
+### Backend — Render
 
-A `render.yaml` is included for one-click Render deploys. Set `MONGO_URI`, `GEMINI_API_KEY`, `JWT_SECRET`, and `CORS_ORIGINS` as secrets in the dashboard.
+`render.yaml` is included for Render deploys. Set the following as secrets in the Render dashboard:
+
+- `MONGO_URI`
+- `GEMINI_API_KEY`
+- `JWT_SECRET`
+- `CORS_ORIGINS` (your Vercel frontend URL)
+
+Start command (already in `Procfile` and `render.yaml`):
 
 ```bash
-# Start command
 uvicorn backend.main:app --host 0.0.0.0 --port $PORT
 ```
 
-**Frontend (Vercel)**
+### Frontend — Vercel
 
 Set root directory to `frontend` and add:
 
 ```env
 VITE_API_URL=https://your-backend.onrender.com
 ```
-
-See `DEPLOYMENT.md` for a full walkthrough.
 
 ---
 
