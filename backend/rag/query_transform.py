@@ -1,12 +1,3 @@
-"""
-backend/rag/query_transform.py — Query transformation for hybrid retrieval.
-
-Vague queries (short or hedge-word) use HyDE: the LLM writes a hypothetical
-editorial answer which is then embedded/searched instead of the raw query.
-Specific queries use multi-query: 2–3 LLM reformulations are searched in
-parallel and fused via RRF. is_vague_query() is a pure heuristic — no LLM call.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -19,32 +10,20 @@ from backend.config import settings
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Vague-query heuristics
-# ---------------------------------------------------------------------------
-
 _VAGUE_WORDS = re.compile(
     r"\b(stuck|hint|help|don'?t get(?: it)?|confused|lost|clueless|"
     r"not sure|no idea|what to do|where to start|how to approach)\b",
     re.IGNORECASE,
 )
 
-_SHORT_WORD_THRESHOLD = 6  # fewer than this many words → treat as vague
+_SHORT_WORD_THRESHOLD = 6
 
 
 def is_vague_query(text: str) -> bool:
-    """Return True if the query should use HyDE (short or contains hedge words)."""
-    word_count = len(text.split())
-    if word_count < _SHORT_WORD_THRESHOLD:
+    if len(text.split()) < _SHORT_WORD_THRESHOLD:
         return True
-    if _VAGUE_WORDS.search(text):
-        return True
-    return False
+    return bool(_VAGUE_WORDS.search(text))
 
-
-# ---------------------------------------------------------------------------
-# LLM helpers (async, Gemini via langchain-google-genai)
-# ---------------------------------------------------------------------------
 
 def _get_llm() -> ChatGoogleGenerativeAI:
     return ChatGoogleGenerativeAI(
@@ -55,11 +34,6 @@ def _get_llm() -> ChatGoogleGenerativeAI:
 
 
 async def generate_hyde(query: str) -> str:
-    """
-    Generate a short *hypothetical answer* for a vague query.
-
-    Falls back to the original query on any LLM error.
-    """
     prompt = (
         "You are helping a student practising LeetCode problems.\n"
         "The student sent this vague message: \"{query}\"\n\n"
@@ -83,11 +57,6 @@ async def generate_hyde(query: str) -> str:
 
 
 async def generate_multi_query(query: str, n: int = 3) -> list[str]:
-    """
-    Generate *n* semantically varied reformulations of *query*.
-
-    Always includes the original query. Falls back to ``[query]`` on error.
-    """
     prompt = (
         "You are helping improve a semantic search system for LeetCode problems.\n"
         "Original question: \"{query}\"\n\n"

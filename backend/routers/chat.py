@@ -18,11 +18,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
-# ── Maximum characters per user message ──────────────────────────────────────
 _MAX_MSG_LENGTH = 2000
-_MAX_HISTORY_TURNS = 20  # keep last N user+assistant pairs to avoid token bloat
+_MAX_HISTORY_TURNS = 20
 
-# ── Regex guard: block clearly off-topic requests ────────────────────────────
 _OFF_TOPIC_PATTERNS = re.compile(
     r"\b("
     r"weather|forecast|stock(s| market)|bitcoin|crypto|recipe|cook(ing)?|"
@@ -70,7 +68,6 @@ class ChatResponse(BaseModel):
 
 
 def _is_off_topic(text: str) -> bool:
-    """Return True if the text is clearly unrelated to coding / DSA."""
     return bool(_OFF_TOPIC_PATTERNS.search(text))
 
 
@@ -79,8 +76,6 @@ async def _build_system_prompt(
     db: Database,
     chroma: Chroma | None,
 ) -> str:
-    """Construct the system prompt, optionally enriched with problem context."""
-
     base = (
         "You are LeetBot, an expert coding assistant specialising in Data Structures, "
         "Algorithms, and LeetCode problems.\n\n"
@@ -99,7 +94,6 @@ async def _build_system_prompt(
         "5. Never fabricate problem statements or constraints.\n"
     )
 
-    # ── Problem-specific context ─────────────────────────────────────────────
     if req.problem_slug and req.problem_title:
         problem = db["problems"].find_one({"slug": req.problem_slug})
         hint_1 = problem.get("hints", {}).get("stage_1") if problem else None
@@ -118,14 +112,12 @@ async def _build_system_prompt(
         if hint_1:
             base += f"\n### Hint 1 (reveal only if the user asks for a hint)\n{hint_1}\n"
 
-    # ── RAG fallback: retrieve + rerank to detect the most relevant problem ──
     else:
         last_user_msg = next(
             (m.content for m in reversed(req.messages) if m.role == "user"), None
         )
         if last_user_msg and chroma is not None:
             try:
-                # top_n=1 — only need the single best slug match for context detection
                 docs = await retrieve_and_rerank(
                     query=last_user_msg,
                     chroma=chroma,
@@ -163,28 +155,20 @@ async def chat(
     db: Database = Depends(get_db),
     chroma: Chroma = Depends(get_chroma),
 ):
-    # ── Off-topic guard ───────────────────────────────────────────────────────
     last_user_msg = next(
         (m.content for m in reversed(req.messages) if m.role == "user"), ""
     )
     if _is_off_topic(last_user_msg):
-        logger.info(
-            "Off-topic query from user %s rejected", current_user.get("user_id")
-        )
+        logger.info("Off-topic query from user %s rejected", current_user.get("user_id"))
         return ChatResponse(reply=_ALLOWED_TOPICS_HINT)
 
-    # ── Build system prompt ───────────────────────────────────────────────────
-    # chroma dependency raises RuntimeError if unavailable; catch and degrade
     try:
         system_prompt = await _build_system_prompt(req, db, chroma)
     except RuntimeError:
         system_prompt = await _build_system_prompt(req, db, None)
 
-    # ── Trim history to avoid token bloat ────────────────────────────────────
-    # Keep only the tail of the conversation (most recent turns)
     trimmed = req.messages[-(_MAX_HISTORY_TURNS * 2):]
 
-    # ── Build LangChain message list ──────────────────────────────────────────
     lc_messages: list = [SystemMessage(content=system_prompt)]
     for msg in trimmed:
         if msg.role == "user":
@@ -192,7 +176,6 @@ async def chat(
         elif msg.role == "assistant":
             lc_messages.append(AIMessage(content=msg.content))
 
-    # ── Invoke Gemini ─────────────────────────────────────────────────────────
     llm = ChatGoogleGenerativeAI(
         model=settings.GEMINI_MODEL_NAME,
         google_api_key=settings.GEMINI_API_KEY,

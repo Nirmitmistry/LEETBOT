@@ -94,9 +94,6 @@ async def recommend_problems(
         similar_ids = [s.strip() for s in similar_ids.splitlines() if s.strip()]
 
     try:
-        # Retrieve and rerank: pulls RERANKER_CANDIDATE_K candidates from Chroma,
-        # scores them with the cross-encoder, drops below-threshold chunks, and
-        # returns RERANKER_TOP_N docs reordered for lost-in-the-middle mitigation.
         chroma_docs = await retrieve_and_rerank(
             query=source.get("problem_statement", body.slug),
             chroma=chroma,

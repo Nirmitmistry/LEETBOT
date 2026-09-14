@@ -1,14 +1,3 @@
-"""
-backend/rag/cache.py — Problem-scoped semantic cache for LLM-generated hints.
-
-Each cache entry is scoped to a (problem_id, stage) pair via a dedicated
-RedisVL HNSW index named ``leetbot:hints:{problem_id}:{stage}``. This
-guarantees zero cross-problem contamination at the index level.
-
-Similarity threshold: default 0.92 (SEMANTIC_CACHE_THRESHOLD in .env).
-TTL: default 7 days (SEMANTIC_CACHE_TTL_S in .env).
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,7 +23,7 @@ def _get_redis_client():
 
     client = redis.Redis.from_url(
         settings.REDIS_URL,
-        decode_responses=False,  # RedisVL needs bytes
+        decode_responses=False,
         socket_connect_timeout=5,
         socket_timeout=5,
     )
@@ -54,10 +43,6 @@ def _make_index_name(problem_id: str, stage: int) -> str:
 
 @lru_cache(maxsize=256)
 def _get_semantic_cache(problem_id: str, stage: int):
-    """
-    Lazily create and return a SemanticCache for (problem_id, stage).
-    Returns None if RedisVL is not installed or Redis is unreachable.
-    """
     try:
         from redisvl.extensions.llmcache import SemanticCache  # type: ignore
     except ImportError:
@@ -77,7 +62,7 @@ def _get_semantic_cache(problem_id: str, stage: int):
         cache = SemanticCache(
             name=_make_index_name(problem_id, stage),
             redis_client=redis_client,
-            distance_threshold=1.0 - settings.SEMANTIC_CACHE_THRESHOLD,  # RedisVL uses distance, not similarity
+            distance_threshold=1.0 - settings.SEMANTIC_CACHE_THRESHOLD,
             ttl=settings.SEMANTIC_CACHE_TTL_S,
             vectorizer=_OpenAIVectorizer(),
         )
@@ -91,10 +76,7 @@ def _get_semantic_cache(problem_id: str, stage: int):
 
 
 class _OpenAIVectorizer:
-    """
-    Vectorizer shim satisfying RedisVL's interface (.embed, .dims)
-    backed by the OpenAI embedding model configured in settings.
-    """
+    """RedisVL vectorizer shim backed by OpenAI embeddings."""
 
     def __init__(self) -> None:
         self._embedder = OpenAIEmbeddings(
@@ -118,11 +100,10 @@ class _OpenAIVectorizer:
 
 class HintSemanticCache:
     """
-    Async interface for the Redis semantic cache. Instantiate once per process
-    and share across requests.
+    Async semantic cache for LLM-generated hints, scoped per (problem_id, stage).
 
-    RedisVL's check/store are synchronous; both methods offload to
-    run_in_executor to avoid blocking the event loop.
+    Uses a dedicated Redis HNSW index per scope to prevent cross-problem cache hits.
+    Both check and store offload synchronous RedisVL calls to a thread-pool executor.
     """
 
     async def check(
@@ -132,7 +113,6 @@ class HintSemanticCache:
         stage: int,
         query: str,
     ) -> Optional[str]:
-        """Return a cached response for (problem_id, stage, query), or None on a miss."""
         sem_cache = _get_semantic_cache(problem_id, stage)
         if sem_cache is None:
             return None
@@ -163,10 +143,6 @@ class HintSemanticCache:
         query: str,
         response: str,
     ) -> None:
-        """
-        Write (query → response) to the cache for (problem_id, stage).
-        Errors are swallowed as warnings — a failed write never breaks the request.
-        """
         sem_cache = _get_semantic_cache(problem_id, stage)
         if sem_cache is None:
             return

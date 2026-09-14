@@ -1,5 +1,3 @@
-
-
 from fastapi import APIRouter, HTTPException, Depends, Query
 from pymongo.database import Database
 
@@ -8,6 +6,7 @@ from backend.models.schemas import ProblemDetail, SearchResponse, ProblemSummary
 from langchain_chroma import Chroma
 
 router = APIRouter()
+
 
 def _to_list(value) -> list:
     if isinstance(value, list):
@@ -27,11 +26,12 @@ def _to_summary(doc: dict) -> ProblemSummary:
         is_premium=doc.get("is_premium", False),
     )
 
+
 @router.get("", response_model=SearchResponse)
 def get_all_problems(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=2000),
-    db: Database = Depends(get_db)
+    db: Database = Depends(get_db),
 ):
     cursor = db["problems"].find({}, {"_id": 0}).skip(skip).limit(limit)
     results = [_to_summary(p) for p in cursor]
@@ -40,8 +40,7 @@ def get_all_problems(
 
 @router.get("/search", response_model=SearchResponse)
 def search_problems(
-    q:          str = Query(..., min_length=3,
-                            description="Natural language query"),
+    q:          str = Query(..., min_length=3, description="Natural language query"),
     top_k:      int = Query(5, ge=1, le=20),
     difficulty: str | None = Query(None),
     db:         Database = Depends(get_db),
@@ -64,10 +63,8 @@ def search_problems(
 def get_problem(slug: str, db: Database = Depends(get_db)):
     doc = db["problems"].find_one({"slug": slug}, {"_id": 0})
     if not doc:
-        raise HTTPException(
-            status_code=404, detail=f"Problem '{slug}' not found")
+        raise HTTPException(status_code=404, detail=f"Problem '{slug}' not found")
 
-    # complexity may be dict, string, or missing
     complexity = None
     raw_c = doc.get("complexity")
     if isinstance(raw_c, dict):

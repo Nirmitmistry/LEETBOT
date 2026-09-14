@@ -1,4 +1,3 @@
-
 import os
 from dotenv import load_dotenv
 
@@ -6,7 +5,6 @@ load_dotenv()
 
 
 def _require(key: str) -> str:
-    """Read a required env var; raise a clear error if it is missing."""
     value = os.getenv(key)
     if not value:
         raise RuntimeError(
@@ -17,7 +15,6 @@ def _require(key: str) -> str:
 
 
 class _Settings:
-    # ── MongoDB ───────────────────────────────────────────────────────────────
     @property
     def MONGO_URI(self) -> str:
         return _require("MONGO_URI")
@@ -30,7 +27,6 @@ class _Settings:
     def MONGO_PROBLEMS_COLLECTION(self) -> str:
         return os.getenv("MONGO_PROBLEMS_COLLECTION", "problems")
 
-    # ── Chroma / Vector store ────────────────────────────────────────────────
     @property
     def CHROMA_PATH(self) -> str:
         return os.getenv("CHROMA_PATH", "./chroma_db")
@@ -39,27 +35,22 @@ class _Settings:
     def CHROMA_COLLECTION(self) -> str:
         return os.getenv("CHROMA_COLLECTION", "leetcode_chunks")
 
-    # ── OpenAI (Embeddings only) ──────────────────────────────────────────────
     @property
     def OPENAI_API_KEY(self) -> str:
         return _require("OPENAI_API_KEY")
 
     @property
     def OPENAI_EMBEDDING_MODEL(self) -> str:
-        """text-embedding-3-small (1536 dims) or text-embedding-3-large (3072 dims)."""
         return os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
 
-    # ── Gemini (LLM only — chat, hints, complexity, recommendations) ──────────
     @property
     def GEMINI_API_KEY(self) -> str:
         return _require("GEMINI_API_KEY")
 
-    # ── Gemini LLM ────────────────────────────────────────────────────────────
     @property
     def GEMINI_MODEL_NAME(self) -> str:
-        return os.getenv("GEMINI_MODEL_NAME", "gemini-3.6-flash")
+        return os.getenv("GEMINI_MODEL_NAME", "gemini-2.0-flash")
 
-    # ── JWT ───────────────────────────────────────────────────────────────────
     @property
     def JWT_SECRET(self) -> str:
         return _require("JWT_SECRET")
@@ -72,13 +63,11 @@ class _Settings:
     def JWT_EXPIRE_MINUTES(self) -> int:
         return int(os.getenv("JWT_EXPIRE_MINUTES", "1440"))
 
-    # ── CORS ──────────────────────────────────────────────────────────────────
     @property
     def CORS_ORIGINS(self) -> list[str]:
         raw = os.getenv("CORS_ORIGINS", "http://localhost:5173")
         return [o.strip() for o in raw.split(",") if o.strip()]
 
-    # ── Scraper ───────────────────────────────────────────────────────────────
     @property
     def LEETCODE_SESSION(self) -> str:
         return os.getenv("LEETCODE_SESSION", "")
@@ -87,15 +76,12 @@ class _Settings:
     def SCRAPE_DELAY(self) -> float:
         return float(os.getenv("SCRAPE_DELAY", "1.5"))
 
-    # ── Ingestion ─────────────────────────────────────────────────────────────
     @property
     def INGESTION_BATCH_SIZE(self) -> int:
         return int(os.getenv("INGESTION_BATCH_SIZE", "10"))
 
-    # ── Reranker ──────────────────────────────────────────────────────────────
     @property
     def RERANKER_BACKEND(self) -> str:
-        """'local' (sentence-transformers CrossEncoder) or 'cohere' (Cohere Rerank API)."""
         value = os.getenv("RERANKER_BACKEND", "local").lower()
         if value not in ("local", "cohere"):
             raise RuntimeError(
@@ -105,46 +91,35 @@ class _Settings:
 
     @property
     def RERANKER_CANDIDATE_K(self) -> int:
-        """Number of candidates pulled from Chroma before reranking."""
         return int(os.getenv("RERANKER_CANDIDATE_K", "25"))
 
     @property
     def RERANKER_TOP_N(self) -> int:
-        """Maximum documents to keep after reranking."""
         return int(os.getenv("RERANKER_TOP_N", "4"))
 
     @property
     def RERANKER_THRESHOLD(self) -> float:
-        """Min rerank score to keep a chunk. Local logits: -5.0; Cohere [0,1]: use 0.05."""
         return float(os.getenv("RERANKER_THRESHOLD", "-5.0"))
 
     @property
     def RERANKER_LOCAL_MODEL(self) -> str:
-        """sentence-transformers model used when RERANKER_BACKEND=local."""
         return os.getenv("RERANKER_LOCAL_MODEL", "BAAI/bge-reranker-large")
 
     @property
     def COHERE_API_KEY(self) -> str:
-        """Required when RERANKER_BACKEND=cohere."""
         return os.getenv("COHERE_API_KEY", "")
 
-    # ── Hybrid retrieval ──────────────────────────────────────────────────────
     @property
     def HYBRID_RETRIEVAL(self) -> bool:
-        """Enable BM25 sparse leg alongside dense Chroma search. Set false for dense-only."""
         return os.getenv("HYBRID_RETRIEVAL", "true").lower() in ("1", "true", "yes")
 
     @property
     def QUERY_TRANSFORM(self) -> bool:
-        """Enable HyDE / multi-query transformation before retrieval. Set false for raw query."""
         return os.getenv("QUERY_TRANSFORM", "true").lower() in ("1", "true", "yes")
 
     @property
     def HYBRID_CANDIDATE_K(self) -> int:
-        """Candidates from hybrid retrieval before reranking. Should exceed RERANKER_CANDIDATE_K."""
         return int(os.getenv("HYBRID_CANDIDATE_K", "30"))
-
-    # ── Semantic cache (Redis + RedisVL) ──────────────────────────────────────
 
     @property
     def REDIS_URL(self) -> str:
@@ -152,14 +127,11 @@ class _Settings:
 
     @property
     def SEMANTIC_CACHE_THRESHOLD(self) -> float:
-        """Minimum cosine similarity (0–1) for a cache hit. Default 0.92."""
         return float(os.getenv("SEMANTIC_CACHE_THRESHOLD", "0.92"))
 
     @property
     def SEMANTIC_CACHE_TTL_S(self) -> int:
-        """TTL in seconds for cached hint entries. Default: 7 days."""
         return int(os.getenv("SEMANTIC_CACHE_TTL_S", "604800"))
 
 
-# Single shared instance imported everywhere
 settings = _Settings()

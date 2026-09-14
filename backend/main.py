@@ -30,13 +30,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# ── Global exception handler — never leak stack traces to the client ─────────
-
 
 @app.exception_handler(Exception)
 async def _global_exception_handler(request: Request, exc: Exception):
-    logger.exception("Unhandled error on %s %s",
-                     request.method, request.url.path)
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
     return JSONResponse(
         status_code=500,
         content={"detail": "Internal server error"},
@@ -46,11 +43,10 @@ async def _global_exception_handler(request: Request, exc: Exception):
 app.include_router(problems.router,   prefix="/problems",   tags=["problems"])
 app.include_router(hints.router,      prefix="/hints",      tags=["hints"])
 app.include_router(recommend.router,  prefix="/recommend",  tags=["recommend"])
-app.include_router(complexity.router, prefix="/complexity",
-                   tags=["complexity"])
+app.include_router(complexity.router, prefix="/complexity", tags=["complexity"])
 app.include_router(sessions.router,   prefix="/sessions",   tags=["sessions"])
-app.include_router(auth.router,       prefix="/auth",        tags=["auth"])
-app.include_router(users.router,      prefix="/users",       tags=["users"])
+app.include_router(auth.router,       prefix="/auth",       tags=["auth"])
+app.include_router(users.router,      prefix="/users",      tags=["users"])
 app.include_router(chat.router,       tags=["chat"])
 
 
@@ -61,10 +57,6 @@ def root():
 
 @app.get("/health", tags=["health"])
 def health_check():
-    """Lightweight health check for deployment monitoring.
-
-    Never exposes secrets or raw exception details.
-    """
     from backend.db import get_db, get_chroma
 
     health = {
@@ -73,7 +65,6 @@ def health_check():
         "vector_store": "unknown",
     }
 
-    # ── MongoDB ──────────────────────────────────────────────────────────
     try:
         db = get_db()
         db.client.admin.command("ping")
@@ -83,13 +74,11 @@ def health_check():
         health["mongodb"] = "unavailable"
         health["status"] = "degraded"
 
-    # ── Chroma ───────────────────────────────────────────────────────────
     try:
         chroma = get_chroma()
         count = chroma._collection.count()
         health["vector_store"] = f"available ({count} vectors)"
     except RuntimeError:
-        # Chroma was never initialised (empty dir, etc.)
         health["vector_store"] = "unavailable"
         health["status"] = "degraded"
     except Exception as exc:
@@ -102,22 +91,10 @@ def health_check():
 
 logger.info("Allowed CORS origins: %s", settings.CORS_ORIGINS)
 
-# Wrap the entire application so even 500 responses receive CORS headers.
 app = CORSMiddleware(
     app=app,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=[
-        "GET",
-        "POST",
-        "PUT",
-        "PATCH",
-        "DELETE",
-        "OPTIONS",
-    ],
-    allow_headers=[
-        "Accept",
-        "Authorization",
-        "Content-Type",
-    ],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Accept", "Authorization", "Content-Type"],
 )

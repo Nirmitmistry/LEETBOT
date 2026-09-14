@@ -1,10 +1,3 @@
-"""
-backend/routers/hints.py — Staged hint delivery with SSE streaming and semantic cache.
-
-POST  /hints/{slug}        — sync, checks HintSemanticCache before MongoDB/LLM
-GET   /hints/{slug}/stream — SSE token-by-token via Gemini, writes to cache on completion
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -33,10 +26,6 @@ router = APIRouter()
 MAX_STAGE = 6
 
 _hint_cache = HintSemanticCache()
-
-# ---------------------------------------------------------------------------
-# Stage configuration
-# ---------------------------------------------------------------------------
 
 _STAGE_FIELD: dict[int, str] = {
     1: "hints.stage_1",
@@ -77,12 +66,7 @@ _PROMPT = ChatPromptTemplate.from_messages([
 ])
 
 
-# ---------------------------------------------------------------------------
-# Shared helpers
-# ---------------------------------------------------------------------------
-
 def _extract_field(doc: dict, field_path: str) -> str | None:
-    """Walk a dotted field path into *doc* and return the string value, or None."""
     value = doc
     for key in field_path.split("."):
         if not isinstance(value, dict):
@@ -126,14 +110,12 @@ def _make_llm() -> ChatGoogleGenerativeAI:
 
 
 def _call_gemini_sync(problem: dict, stage: int) -> str:
-    """Blocking Gemini call used by the synchronous POST endpoint."""
     llm = _make_llm()
     chain = _PROMPT | llm | StrOutputParser()
     return chain.invoke(_build_prompt_vars(problem, stage))
 
 
 async def _call_gemini_stream(problem: dict, stage: int) -> AsyncIterator[str]:
-    """Async generator yielding raw string tokens from Gemini."""
     llm = _make_llm()
     chain = _PROMPT | llm | StrOutputParser()
     async for chunk in chain.astream(_build_prompt_vars(problem, stage)):
@@ -141,20 +123,12 @@ async def _call_gemini_stream(problem: dict, stage: int) -> AsyncIterator[str]:
             yield chunk
 
 
-# ---------------------------------------------------------------------------
-# Shared session / problem resolution
-# ---------------------------------------------------------------------------
-
 def _resolve_session_and_problem(
     slug: str,
     session_id: str,
     user_id: str,
     db: Database,
 ) -> tuple[dict, dict, int, int]:
-    """
-    Validate and fetch session + problem from MongoDB.
-    Returns (session, problem, current_stage, next_stage).
-    """
     try:
         oid = ObjectId(session_id)
     except Exception:
@@ -183,10 +157,6 @@ def _resolve_session_and_problem(
     return session, problem, current_stage, next_stage
 
 
-# ---------------------------------------------------------------------------
-# Synchronous endpoint (contract unchanged)
-# ---------------------------------------------------------------------------
-
 @router.post("/{slug}", response_model=HintResponse)
 async def get_next_hint(
     slug: str,
@@ -195,12 +165,8 @@ async def get_next_hint(
     current_user: dict = Depends(get_current_user),
 ) -> HintResponse:
     """
-    Return the next hint stage for *slug*.
-
-    Look-up order:
-    1. Semantic cache (Redis/RedisVL)
-    2. MongoDB stored hint text
-    3. Gemini LLM generation (persists result to MongoDB and cache)
+    Return the next hint stage for slug.
+    Look-up order: semantic cache → MongoDB stored text → Gemini LLM (persisted to both).
     """
     session, problem, _current_stage, next_stage = _resolve_session_and_problem(
         slug, body.session_id, current_user["user_id"], db
@@ -216,9 +182,7 @@ async def get_next_hint(
     )
     if cached is not None:
         oid = ObjectId(body.session_id)
-        db["hint_sessions"].update_one(
-            {"_id": oid}, {"$set": {"current_stage": next_stage}}
-        )
+        db["hint_sessions"].update_one({"_id": oid}, {"$set": {"current_stage": next_stage}})
         return HintResponse(
             slug=slug,
             stage=next_stage,
@@ -234,9 +198,7 @@ async def get_next_hint(
     if not hint_text:
         try:
             loop = asyncio.get_event_loop()
-            hint_text = await loop.run_in_executor(
-                None, _call_gemini_sync, problem, next_stage
-            )
+            hint_text = await loop.run_in_executor(None, _call_gemini_sync, problem, next_stage)
             source = "llm"
 
             db["problems"].update_one(
@@ -265,10 +227,6 @@ async def get_next_hint(
     )
 
 
-# ---------------------------------------------------------------------------
-# SSE streaming endpoint
-# ---------------------------------------------------------------------------
-
 @router.get("/{slug}/stream")
 async def stream_next_hint(
     slug: str,
@@ -278,18 +236,8 @@ async def stream_next_hint(
 ) -> StreamingResponse:
     """
     Stream the next hint stage as Server-Sent Events.
-
-    Always streams live on first request (no cache look-up) so the client
-    always receives a real streaming experience. The assembled response is
-    written to cache after streaming completes.
-
-    Session stage is advanced before streaming begins to handle mid-stream
-    disconnects gracefully.
-
-    SSE format:
-        data: <token>\\n\\n
-        data: [DONE]\\n\\n
-        event: error\\ndata: <message>\\n\\n
+    Stage is advanced before streaming begins so mid-stream disconnects don't lose progress.
+    The assembled response is persisted to MongoDB and cache after the stream completes.
     """
     session, problem, _current_stage, next_stage = _resolve_session_and_problem(
         slug, session_id, current_user["user_id"], db
@@ -355,13 +303,6 @@ async def stream_next_hint(
     )
 
 
-# ---------------------------------------------------------------------------
-# SSE utilities
-# ---------------------------------------------------------------------------
-
 def _sse_escape(text: str) -> str:
-    """
-    JSON-encode text so newlines and control characters are single-line safe.
-    The client recovers the original string with JSON.parse(event.data).
-    """
+    """JSON-encode text so newlines are safe in SSE frames. Client decodes with JSON.parse()."""
     return json.dumps(text, ensure_ascii=False)

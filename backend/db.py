@@ -1,5 +1,3 @@
-
-
 import logging
 import os
 
@@ -21,7 +19,6 @@ _chroma: Chroma | None = None
 async def connect_db() -> None:
     global _mongo_client, _db, _chroma
 
-    # ── MongoDB ───────────────────────────────────────────────────────────────
     try:
         _mongo_client = MongoClient(settings.MONGO_URI, serverSelectionTimeoutMS=5000)
         _db = _mongo_client[settings.MONGO_DB_NAME]
@@ -56,14 +53,13 @@ async def connect_db() -> None:
             settings.CHROMA_COLLECTION,
             count,
         )
-        
+
         if settings.HYBRID_RETRIEVAL:
             try:
                 from backend.rag.bm25_index import warm_bm25_index
                 n_indexed = warm_bm25_index(_chroma)
                 logger.info("BM25 sparse index ready — %d chunks", n_indexed)
             except RuntimeError as exc:
-                # rank_bm25 not installed — hybrid will degrade gracefully
                 logger.warning("BM25 warm-up skipped (rank_bm25 not installed?): %s", exc)
             except Exception as exc:
                 logger.warning("BM25 warm-up failed (non-fatal): %s", exc)
@@ -82,9 +78,7 @@ async def close_db() -> None:
 
 def get_db() -> Database:
     if _db is None:
-        raise RuntimeError(
-            "Database not initialised — connect_db() was never called"
-        )
+        raise RuntimeError("Database not initialised — connect_db() was never called")
     return _db
 
 
