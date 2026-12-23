@@ -287,6 +287,8 @@ async def retrieve_and_rerank(
         )
 
     hydrated = _hydrate_from_mongo(chunk_hits, db)
+    if backend == "disabled":
+        return hydrated[:n]
 
     loop = asyncio.get_event_loop()
     reranked = await loop.run_in_executor(

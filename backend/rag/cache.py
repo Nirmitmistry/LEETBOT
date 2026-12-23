@@ -5,8 +5,6 @@ import logging
 from functools import lru_cache
 from typing import Optional
 
-from langchain_openai import OpenAIEmbeddings
-
 from backend.config import settings
 
 logger = logging.getLogger(__name__)
@@ -43,59 +41,29 @@ def _make_index_name(problem_id: str, stage: int) -> str:
 
 @lru_cache(maxsize=256)
 def _get_semantic_cache(problem_id: str, stage: int):
-    try:
-        from redisvl.extensions.llmcache import SemanticCache  # type: ignore
-    except ImportError:
-        logger.warning(
-            "redisvl is not installed — semantic cache disabled. "
-            "Run: pip install redisvl>=0.3.0"
-        )
+    if not settings.REDIS_URL:
         return None
 
     try:
-        redis_client = _get_redis_client()
-    except RuntimeError as exc:
-        logger.warning("Semantic cache disabled: %s", exc)
-        return None
+        from redisvl.extensions.cache.llm import SemanticCache
+        from redisvl.utils.vectorize import OpenAITextVectorizer
 
-    try:
-        cache = SemanticCache(
+        return SemanticCache(
             name=_make_index_name(problem_id, stage),
-            redis_client=redis_client,
+            redis_client=_get_redis_client(),
             distance_threshold=1.0 - settings.SEMANTIC_CACHE_THRESHOLD,
             ttl=settings.SEMANTIC_CACHE_TTL_S,
-            vectorizer=_OpenAIVectorizer(),
+            vectorizer=OpenAITextVectorizer(
+                model=settings.OPENAI_EMBEDDING_MODEL,
+                api_config={"api_key": settings.OPENAI_API_KEY, "timeout": 5.0},
+            ),
         )
-        return cache
     except Exception as exc:
         logger.warning(
             "SemanticCache init failed for problem=%s stage=%d: %s",
             problem_id, stage, exc,
         )
         return None
-
-
-class _OpenAIVectorizer:
-    """RedisVL vectorizer shim backed by OpenAI embeddings."""
-
-    def __init__(self) -> None:
-        self._embedder = OpenAIEmbeddings(
-            model=settings.OPENAI_EMBEDDING_MODEL,
-            openai_api_key=settings.OPENAI_API_KEY,
-        )
-        self._dims: int | None = None
-
-    @property
-    def dims(self) -> int:
-        if self._dims is None:
-            self._dims = len(self._embedder.embed_query("probe"))
-        return self._dims
-
-    def embed(self, text: str) -> list[float]:
-        return self._embedder.embed_query(text)
-
-    def embed_many(self, texts: list[str]) -> list[list[float]]:
-        return self._embedder.embed_documents(texts)
 
 
 class HintSemanticCache:
@@ -113,7 +81,7 @@ class HintSemanticCache:
         stage: int,
         query: str,
     ) -> Optional[str]:
-        sem_cache = _get_semantic_cache(problem_id, stage)
+        sem_cache = await asyncio.to_thread(_get_semantic_cache, problem_id, stage)
         if sem_cache is None:
             return None
 
@@ -143,7 +111,7 @@ class HintSemanticCache:
         query: str,
         response: str,
     ) -> None:
-        sem_cache = _get_semantic_cache(problem_id, stage)
+        sem_cache = await asyncio.to_thread(_get_semantic_cache, problem_id, stage)
         if sem_cache is None:
             return
 

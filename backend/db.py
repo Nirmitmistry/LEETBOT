@@ -1,5 +1,5 @@
 import logging
-import os
+from pathlib import Path
 
 from pymongo import MongoClient
 from pymongo.database import Database
@@ -10,6 +10,8 @@ from langchain_openai import OpenAIEmbeddings
 from backend.config import settings
 
 logger = logging.getLogger(__name__)
+# Chroma 1.0.12 emits telemetry errors even when telemetry is disabled.
+logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
 
 _mongo_client: MongoClient | None = None
 _db: Database | None = None
@@ -30,7 +32,8 @@ async def connect_db() -> None:
 
     try:
         chroma_path = settings.CHROMA_PATH
-        os.makedirs(chroma_path, exist_ok=True)
+        if not (Path(chroma_path) / "chroma.sqlite3").is_file():
+            raise RuntimeError(f"Chroma snapshot is missing at {chroma_path}")
 
         embeddings = OpenAIEmbeddings(
             model=settings.OPENAI_EMBEDDING_MODEL,
@@ -40,6 +43,7 @@ async def connect_db() -> None:
             collection_name=settings.CHROMA_COLLECTION,
             embedding_function=embeddings,
             persist_directory=chroma_path,
+            create_collection_if_not_exists=False,
         )
 
         try:
@@ -70,10 +74,13 @@ async def connect_db() -> None:
 
 
 async def close_db() -> None:
-    global _mongo_client
-    if _mongo_client:
+    global _mongo_client, _db, _chroma
+    if _mongo_client is not None:
         _mongo_client.close()
         logger.info("MongoDB connection closed")
+    _mongo_client = None
+    _db = None
+    _chroma = None
 
 
 def get_db() -> Database:

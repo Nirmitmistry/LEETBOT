@@ -11,7 +11,7 @@ from langchain_core.documents import Document
 logger = logging.getLogger(__name__)
 
 _bm25_lock = threading.Lock()
-_corpus: list[dict[str, Any]] = []
+_corpus: list[Document] = []
 _bm25_model: Any = None
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9]+")
@@ -48,16 +48,11 @@ def warm_bm25_index(chroma: Chroma) -> int:
     while len(metadatas) < len(documents_text):
         metadatas.append({})
 
-    new_corpus: list[dict[str, Any]] = []
-    tokenised: list[list[str]] = []
-
-    for text, meta in zip(documents_text, metadatas):
-        tokens = _tokenise(text)
-        doc = Document(page_content=text, metadata=meta)
-        new_corpus.append({"document": doc, "tokens": tokens})
-        tokenised.append(tokens)
-
-    new_model = BM25Okapi(tokenised)
+    new_corpus = [
+        Document(page_content=text, metadata=meta)
+        for text, meta in zip(documents_text, metadatas)
+    ]
+    new_model = BM25Okapi([_tokenise(text) for text in documents_text])
 
     with _bm25_lock:
         _corpus = new_corpus
@@ -87,7 +82,7 @@ def bm25_retrieve(query: str, k: int = 20) -> list[Document]:
     scores: list[float] = model.get_scores(tokens).tolist()
 
     ranked = sorted(
-        ((s, entry["document"]) for s, entry in zip(scores, corpus) if s > 0.0),
+        ((score, document) for score, document in zip(scores, corpus) if score > 0.0),
         key=lambda x: x[0],
         reverse=True,
     )

@@ -19,6 +19,7 @@ def main() -> int:
 
     mongo_uri = os.getenv("MONGO_URI")
     db_name = os.getenv("MONGO_DB_NAME", "leetbot_db")
+    problems_collection = os.getenv("MONGO_PROBLEMS_COLLECTION", "problems")
 
     if not mongo_uri:
         print("ERROR: MONGO_URI is missing from the environment.", file=sys.stderr)
@@ -40,7 +41,7 @@ def main() -> int:
             unique=True,
             name="users_username_unique",
         )
-        db["problems"].create_index(
+        db[problems_collection].create_index(
             [("slug", ASCENDING)],
             unique=True,
             name="problems_slug_unique",
@@ -55,14 +56,14 @@ def main() -> int:
             name="hint_sessions_user_created_at",
         )
 
-        problem_count = db["problems"].count_documents({})
+        problem_count = db[problems_collection].count_documents({})
         print(f"Indexes created successfully in database: {db_name}")
         print(f"Problems available for Chroma ingestion: {problem_count}")
 
         if problem_count == 0:
             print(
                 "WARNING: The problems collection is empty. "
-                "Populate it before the Render build runs ingestion."
+                "Load the problem corpus before starting the API."
             )
 
         return 0

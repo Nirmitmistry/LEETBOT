@@ -4,9 +4,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 from fastapi.middleware.cors import CORSMiddleware
+from pymongo import timeout
 
 from backend.config import settings
-from backend.db import connect_db, close_db
+from backend.db import close_db, connect_db, get_chroma, get_db
 from backend.routers import problems, hints, recommend, complexity, sessions, auth, users, chat
 
 logging.basicConfig(
@@ -18,9 +19,13 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await connect_db()
-    yield
-    await close_db()
+    # Validate inference and authentication settings before starting the service.
+    _ = settings.GEMINI_API_KEY, settings.OPENAI_API_KEY, settings.JWT_SECRET
+    try:
+        await connect_db()
+        yield
+    finally:
+        await close_db()
 
 
 app = FastAPI(
@@ -57,8 +62,6 @@ def root():
 
 @app.get("/health", tags=["health"])
 def health_check():
-    from backend.db import get_db, get_chroma
-
     health = {
         "status": "ok",
         "mongodb": "unknown",
@@ -67,8 +70,13 @@ def health_check():
 
     try:
         db = get_db()
-        db.client.admin.command("ping")
-        health["mongodb"] = "connected"
+        with timeout(2):
+            problem = db[settings.MONGO_PROBLEMS_COLLECTION].find_one({}, {"_id": 1})
+        if problem is None:
+            health["mongodb"] = "problems collection empty"
+            health["status"] = "degraded"
+        else:
+            health["mongodb"] = "connected"
     except Exception as exc:
         logger.warning("Health-check MongoDB error: %s", exc)
         health["mongodb"] = "unavailable"
@@ -77,7 +85,11 @@ def health_check():
     try:
         chroma = get_chroma()
         count = chroma._collection.count()
-        health["vector_store"] = f"available ({count} vectors)"
+        if count:
+            health["vector_store"] = f"available ({count} vectors)"
+        else:
+            health["vector_store"] = "empty"
+            health["status"] = "degraded"
     except RuntimeError:
         health["vector_store"] = "unavailable"
         health["status"] = "degraded"
@@ -86,7 +98,10 @@ def health_check():
         health["vector_store"] = "unavailable"
         health["status"] = "degraded"
 
-    return health
+    return JSONResponse(
+        status_code=200 if health["status"] == "ok" else 503,
+        content=health,
+    )
 
 
 logger.info("Allowed CORS origins: %s", settings.CORS_ORIGINS)

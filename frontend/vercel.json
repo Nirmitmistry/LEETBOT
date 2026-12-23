@@ -1,4 +1,6 @@
 {
+  "framework": "vite",
+  "installCommand": "npm ci",
   "rewrites": [
     {
       "source": "/(.*)",

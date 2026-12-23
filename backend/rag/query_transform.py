@@ -46,7 +46,7 @@ async def generate_hyde(query: str) -> str:
     try:
         llm = _get_llm()
         response = await llm.ainvoke([HumanMessage(content=prompt)])
-        text = (response.content or "").strip()
+        text = response.text.strip()
         if not text:
             raise ValueError("Empty HyDE response")
         logger.debug("HyDE generated (%d chars) for query: %r", len(text), query[:60])
@@ -68,7 +68,7 @@ async def generate_multi_query(query: str, n: int = 3) -> list[str]:
     try:
         llm = _get_llm()
         response = await llm.ainvoke([HumanMessage(content=prompt)])
-        raw = (response.content or "").strip()
+        raw = response.text.strip()
         if not raw:
             raise ValueError("Empty multi-query response")
 

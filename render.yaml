@@ -2,39 +2,26 @@ services:
   - type: web
     name: leetbot-api
     runtime: python
-    rootDir: backend
     plan: free
-
-    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
-
-    startCommand: >
-      uvicorn main:app
-      --host 0.0.0.0
-      --port $PORT
-
+    buildCommand: python -m pip install -r requirements.txt && python -m scripts.check_chroma
+    startCommand: python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /health
 
     envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+
       - key: MONGO_URI
         sync: false
 
       - key: MONGO_DB_NAME
-        value: leetbot_db
+        sync: false
 
       - key: MONGO_PROBLEMS_COLLECTION
         value: problems
 
       - key: GEMINI_API_KEY
         sync: false
-
-      - key: GEMINI_MODEL_NAME
-        value: gemini-1.5-flash
-
-      - key: GEMINI_EMBEDDING_MODEL
-        value: models/gemini-embedding-001
-
-      - key: GEMINI_EMBED_BATCH_SIZE
-        value: "100"
 
       - key: JWT_SECRET
         sync: false
@@ -48,11 +35,8 @@ services:
       - key: CORS_ORIGINS
         sync: false
 
-      - key: CHROMA_PATH
-        value: ./chroma_db
+      - key: RERANKER_BACKEND
+        value: "disabled"
 
-      - key: CHROMA_COLLECTION
-        value: leetcode_chunks
-
-      - key: INGESTION_BATCH_SIZE
-        value: "50"
+      - key: ANONYMIZED_TELEMETRY
+        value: "false"

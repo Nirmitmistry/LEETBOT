@@ -3,7 +3,7 @@ scripts/rebuild_chroma.py — Safe Chroma rebuild for LEETBOT.
 
 This script:
   1. Backs up the existing chroma_db directory (renames to chroma_db_backup_<timestamp>)
-  2. Runs the current ingestion pipeline (chunker → Gemini embedder → Chroma)
+  2. Runs the current ingestion pipeline (chunker → OpenAI embedder → Chroma)
   3. Validates the resulting corpus
 
 Usage
@@ -14,22 +14,13 @@ Usage
 
 Why rebuild?
 ------------
-The previous ingestion run used OpenAI text-embedding-3-small (1536 dims).
-The backend uses GoogleGenerativeAIEmbeddings (GEMINI_EMBEDDING_MODEL, 3072 dims).
-Querying 1536-dim vectors with a 3072-dim query model produces incorrect results.
-
-The previous run also used an older chunker that only produced 'statement' and
-'hint' chunks.  The current chunker also produces 'constraints', 'example_N',
-'editorial_approach_N', and 'solutions' chunks — all missing from the old collection.
-
-This script rebuilds everything using the current pipeline so Chroma + BM25 are
-consistent with the backend's embedding model and chunk schema.
+Rebuild older snapshots using the configured OpenAI embedding model and current
+chunk schema so Chroma and BM25 use the same corpus.
 """
 
 from __future__ import annotations
 
 import argparse
-import shutil
 import sys
 import time
 from datetime import datetime
@@ -127,15 +118,9 @@ def _validate(chroma_path: Path) -> bool:
             sample = col.get(ids=[ids[0]], include=["embeddings"])
             dim = len(sample["embeddings"][0])
             print(f"  ✓ Embedding dimensions: {dim}")
-            # text-embedding-3-small = 1536 dims (correct)
-            # gemini-embedding-001   = 3072 dims (old — mismatch)
-            if dim == 3072:
-                print("  ✗ ERROR: 3072-dim vectors detected — these are old Gemini embeddings.")
-                print("    The backend now uses OpenAI text-embedding-3-small (1536 dims).")
-                print("    Delete chroma_db and re-run ingestion.")
+            if settings.OPENAI_EMBEDDING_MODEL == "text-embedding-3-small" and dim != 1536:
+                print("  ✗ ERROR: Expected 1536 dimensions for text-embedding-3-small.")
                 ok = False
-            elif dim != 1536:
-                print(f"  ⚠ Unexpected dimension {dim} — expected 1536 for text-embedding-3-small")
     except Exception as exc:
         print(f"  ⚠ Could not check embedding dimensions: {exc}")
 
@@ -221,7 +206,7 @@ def main() -> None:
     print("=== LEETBOT Chroma Rebuild ===")
     print(f"  Chroma path    : {chroma_path}")
     print(f"  Collection     : {settings.CHROMA_COLLECTION}")
-    print(f"  Embed model    : {settings.GEMINI_EMBEDDING_MODEL}")
+    print(f"  Embed model    : {settings.OPENAI_EMBEDDING_MODEL}")
     print(f"  MongoDB db     : {settings.MONGO_DB_NAME}")
     print()
 

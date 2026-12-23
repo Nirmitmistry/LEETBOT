@@ -85,8 +85,7 @@ def _open_connections() -> tuple[MongoClient, Database, Chroma]:
     Open MongoDB and Chroma connections for a standalone eval run.
     Returns (client, db, chroma).  Caller must call ``client.close()`` after.
     """
-    from langchain_google_genai import GoogleGenerativeAIEmbeddings
-    import os
+    from ingestion.embedder import get_embedder
 
     # MongoDB
     client = MongoClient(settings.MONGO_URI, serverSelectionTimeoutMS=10_000)
@@ -95,15 +94,11 @@ def _open_connections() -> tuple[MongoClient, Database, Chroma]:
     logger.info("Eval: MongoDB connected (%s)", settings.MONGO_DB_NAME)
 
     # Chroma
-    os.makedirs(settings.CHROMA_PATH, exist_ok=True)
-    embeddings = GoogleGenerativeAIEmbeddings(
-        model=settings.GEMINI_EMBEDDING_MODEL,
-        google_api_key=settings.GEMINI_API_KEY,
-    )
     chroma = Chroma(
         collection_name=settings.CHROMA_COLLECTION,
-        embedding_function=embeddings,
+        embedding_function=get_embedder(),
         persist_directory=settings.CHROMA_PATH,
+        create_collection_if_not_exists=False,
     )
     count = chroma._collection.count()
     logger.info("Eval: Chroma ready (%d vectors)", count)

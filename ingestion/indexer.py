@@ -11,7 +11,7 @@ import logging
 import chromadb
 import chromadb.config
 from langchain_chroma import Chroma
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_core.embeddings import Embeddings
 from langchain_core.documents import Document
 
 load_dotenv()
@@ -23,7 +23,7 @@ logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICA
 from backend.config import settings  # noqa: E402
 
 
-def get_vectorstore(embedder: GoogleGenerativeAIEmbeddings) -> Chroma:
+def get_vectorstore(embedder: Embeddings) -> Chroma:
     _settings = chromadb.config.Settings(
         is_persistent=True,
         persist_directory=settings.CHROMA_PATH,

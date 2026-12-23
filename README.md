@@ -157,20 +157,22 @@ LEETBOT/
 
 ### Prerequisites
 
-- Python 3.11+
-- Node.js 18+
+- Python 3.13
+- Node.js 24
+- Git LFS for the bundled Chroma snapshot
 - MongoDB Atlas cluster
 - OpenAI API key (embeddings)
 - Google Gemini API key (LLM inference)
-- Redis (local or cloud) — required for semantic cache
+- Redis with vector search, if using the optional semantic cache
 
 ### 1. Clone and install
 
 ```bash
 git clone <repo-url>
 cd LEETBOT
+git lfs pull
 pip install -r requirements.txt
-cd frontend && npm install && cd ..
+cd frontend && npm ci && cd ..
 ```
 
 ### 2. Configure environment
@@ -186,13 +188,14 @@ Generate a JWT secret:
 python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-### 3. Run ingestion (first time only)
+### 3. Prepare the problem corpus
 
 ```bash
-python -m ingestion.run
+python scripts/create_indexes.py
+python -m scripts.check_chroma
 ```
 
-Chunks and embeds all problems into Chroma. On the OpenAI free tier, lower `INGESTION_BATCH_SIZE` to 10 if you hit rate limits.
+Use a MongoDB database populated with the problems that match the bundled Chroma snapshot. For a fresh database, see the data pipeline below. Run ingestion when you need to build a new snapshot for a different corpus.
 
 ### 4. Start the backend
 
@@ -220,7 +223,7 @@ cd frontend && npm run dev
 | `OPENAI_API_KEY` | — | ✓ | OpenAI key — used for Chroma embeddings and semantic cache |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | | Embedding model (1536 dims) |
 | `GEMINI_API_KEY` | — | ✓ | Gemini key — used for all LLM inference |
-| `GEMINI_MODEL_NAME` | `gemini-2.0-flash` | | LLM model for hints, chat, complexity, recommendations |
+| `GEMINI_MODEL_NAME` | `gemini-3.6-flash` | | LLM model for hints, chat, complexity, recommendations |
 | `JWT_SECRET` | — | ✓ | Random hex string |
 | `JWT_EXPIRE_MINUTES` | `1440` | | Token TTL (24 hours) |
 | `CORS_ORIGINS` | `http://localhost:5173` | | Comma-separated allowed origins |
@@ -229,13 +232,13 @@ cd frontend && npm run dev
 | `HYBRID_RETRIEVAL` | `true` | | Enable BM25 + dense fusion |
 | `QUERY_TRANSFORM` | `true` | | Enable HyDE / multi-query expansion |
 | `HYBRID_CANDIDATE_K` | `30` | | Total candidates after RRF fusion |
-| `RERANKER_BACKEND` | `local` | | `local` (CrossEncoder) or `cohere` |
+| `RERANKER_BACKEND` | `local` | | `local` (install `sentence-transformers`), `cohere` (install `cohere`), or `disabled` (use retrieval order) |
 | `RERANKER_CANDIDATE_K` | `25` | | Candidates fetched from Chroma before reranking |
 | `RERANKER_TOP_N` | `4` | | Documents kept after reranking |
 | `RERANKER_THRESHOLD` | `-5.0` | | Min rerank score (local logits: use `-5.0`; Cohere: use `0.05`) |
 | `RERANKER_LOCAL_MODEL` | `BAAI/bge-reranker-large` | | sentence-transformers CrossEncoder model |
 | `COHERE_API_KEY` | — | | Required only when `RERANKER_BACKEND=cohere` |
-| `REDIS_URL` | `redis://localhost:6379/0` | | Redis connection string |
+| `REDIS_URL` | empty | | URL for a Redis instance with vector search. An empty value disables the semantic cache. |
 | `SEMANTIC_CACHE_THRESHOLD` | `0.92` | | Min cosine similarity for a cache hit |
 | `SEMANTIC_CACHE_TTL_S` | `604800` | | Cache TTL in seconds (7 days) |
 | `INGESTION_BATCH_SIZE` | `10` | | Problems per ingestion batch |
@@ -274,6 +277,8 @@ Full interactive docs at `/docs` when running locally.
 
 ## RAG Eval
 
+Install the evaluation dependencies with `pip install -r requirements-eval.txt` before running the harness.
+
 ```bash
 python -m backend.rag.eval.run
 # Options:
@@ -311,21 +316,9 @@ The scraper requires `LEETCODE_SESSION` (your LeetCode session cookie) in `.env`
 
 ## Deployment
 
-### Backend — Render
+1. **Prepare MongoDB.** Use an Atlas database with the problem corpus that matches the Chroma snapshot and allow connections from the Render service. With the target `MONGO_URI` and database settings in your local environment, run `python scripts/create_indexes.py` once before accepting traffic. Use the scraper in the data pipeline section if the database still needs problem documents.
+2. **Create the Render API from the repository-root Blueprint.** Supply `MONGO_URI`, `MONGO_DB_NAME`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `JWT_SECRET`, and `CORS_ORIGINS` in Render. Set `MONGO_DB_NAME` to the populated database and adjust `MONGO_PROBLEMS_COLLECTION` if it uses a custom collection. Use the frontend's planned HTTPS origin for CORS and keep the same JWT secret across redeploys to preserve sessions. Choose a different `GEMINI_MODEL_NAME` in Render if your key requires it. [Render Blueprint documentation](https://render.com/docs/blueprint-spec)
+3. **Deploy the frontend in Vercel.** Import the same repository, select `frontend` as the root directory, and set `VITE_API_URL` to the Render API's HTTPS URL in the Production environment. The build uses `npm ci` and the SPA rewrite serves direct links such as `/login`. If Vercel assigns a different frontend domain, update `CORS_ORIGINS` in Render to match. Use comma-separated exact origins without trailing slashes for additional domains. [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite)
+4. **Verify the live deployment.** Request `https://<api-host>/health` and expect HTTP 200 with connected MongoDB and a nonempty vector store. Open the frontend, register or sign in, load a problem, and request a hint or send a chat message to exercise both model providers.
 
-`render.yaml` is included. Set the following as secrets in the Render dashboard:
-
-- `MONGO_URI`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `JWT_SECRET`, `REDIS_URL`, `CORS_ORIGINS`
-
-Start command:
-```bash
-uvicorn backend.main:app --host 0.0.0.0 --port $PORT
-```
-
-### Frontend — Vercel
-
-Set root directory to `frontend` and add:
-
-```
-VITE_API_URL=https://your-backend.onrender.com
-```
+The Render build verifies the bundled Chroma index with a vector query and downloads any unresolved LFS objects from the public GitHub repository at the deployed commit. Keep the LFS objects available on GitHub and use `text-embedding-3-small` with this snapshot. A different corpus or embedding model requires a matching rebuilt snapshot. The API uses a single worker and keeps hybrid retrieval enabled. The Blueprint disables the local reranker, and the semantic cache is optional. Add `REDIS_URL` with a vector-search-capable Redis endpoint to enable it.

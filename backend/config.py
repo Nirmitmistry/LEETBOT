@@ -49,7 +49,11 @@ class _Settings:
 
     @property
     def GEMINI_MODEL_NAME(self) -> str:
-        return os.getenv("GEMINI_MODEL_NAME", "gemini-2.0-flash")
+        return os.getenv("GEMINI_MODEL_NAME", "gemini-3.6-flash")
+
+    @property
+    def GEMINI_EMBEDDING_MODEL(self) -> str:
+        return os.getenv("GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001")
 
     @property
     def JWT_SECRET(self) -> str:
@@ -83,9 +87,9 @@ class _Settings:
     @property
     def RERANKER_BACKEND(self) -> str:
         value = os.getenv("RERANKER_BACKEND", "local").lower()
-        if value not in ("local", "cohere"):
+        if value not in ("local", "cohere", "disabled"):
             raise RuntimeError(
-                f"RERANKER_BACKEND must be 'local' or 'cohere', got '{value}'"
+                f"RERANKER_BACKEND must be 'local', 'cohere', or 'disabled', got '{value}'"
             )
         return value
 
@@ -123,7 +127,7 @@ class _Settings:
 
     @property
     def REDIS_URL(self) -> str:
-        return os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        return os.getenv("REDIS_URL", "").strip()
 
     @property
     def SEMANTIC_CACHE_THRESHOLD(self) -> float:

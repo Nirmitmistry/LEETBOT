@@ -183,8 +183,8 @@ async def chat(
     )
 
     try:
-        response = llm.invoke(lc_messages)
-        reply = response.content
+        response = await llm.ainvoke(lc_messages)
+        reply = response.text
         if not reply or not reply.strip():
             raise ValueError("Empty response from Gemini")
     except ValueError as exc:
