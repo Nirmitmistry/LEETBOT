@@ -1,5 +1,9 @@
 # LeetBot deployment report
 
+The application now uses `GEMINI_API_KEY` for generation and embeddings. See [the Gemini migration instructions](README.md#migrate-an-existing-chroma-snapshot-to-gemini) to rebuild the bundled snapshot for dense retrieval. The existing snapshot supports keyword retrieval during the migration.
+
+The Gemini migration was verified with a live query against a 500-document checkpoint and a Gemini cache embedding through RedisVL. Google rate-limited the full 15,866-document rebuild. The local checkpoint is in `build/gemini-migration/gemini`. With the bundled snapshot, an API smoke test returned healthy keyword search results with OpenAI imports blocked and MongoDB mocked.
+
 ## Updating the existing deployment
 
 LeetBot is already deployed. Update the existing Render service and Vercel project with the latest GitHub commit. If both track `main` with automatic deploys enabled and already have the settings below, the push normally starts both deployments. Check each dashboard for a successful production deployment of the new commit. [Render deploys](https://render.com/docs/deploys) · [Vercel Git deployments](https://vercel.com/docs/git)
@@ -14,7 +18,7 @@ LeetBot is already deployed. Update the existing Render service and Vercel proje
    python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1
    ```
 
-2. **Render environment.** Confirm `MONGO_URI`, `MONGO_DB_NAME`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `JWT_SECRET`, and `CORS_ORIGINS`. Point MongoDB at the existing populated database, keep the current JWT secret to preserve sessions, and set CORS to the exact Vercel origin. Set `MONGO_PROBLEMS_COLLECTION` if your collection uses a custom name. For an existing Blueprint, enter any missing values marked `sync: false` in the service dashboard. [Render Blueprint environment variables](https://render.com/docs/blueprint-spec#setting-environment-variables)
+2. **Render environment.** Confirm `MONGO_URI`, `MONGO_DB_NAME`, `GEMINI_API_KEY`, `JWT_SECRET`, and `CORS_ORIGINS`. Point MongoDB at the existing populated database, keep the current JWT secret to preserve sessions, and set CORS to the exact Vercel origin. Set `MONGO_PROBLEMS_COLLECTION` if your collection uses a custom name. For an existing Blueprint, enter any missing values marked `sync: false` in the service dashboard. [Render Blueprint environment variables](https://render.com/docs/blueprint-spec#setting-environment-variables)
 3. **Vercel frontend.** Confirm the project root is `frontend`, the Node.js version is 24, and the Production value of `VITE_API_URL` is your Render API's HTTPS URL. If a production build does not start automatically, use **Deployments → Create Deployment** and select `main` or the new commit. [Vercel builds](https://vercel.com/docs/builds) · [Vercel environment variables](https://vercel.com/docs/environment-variables)
 4. **Live check.** Open the Render API's `/health` endpoint and expect HTTP 200 with MongoDB connected and a nonempty vector store. Then sign in through the frontend, load a problem, and request a hint or send a chat message to verify the credentials and integrations.
 

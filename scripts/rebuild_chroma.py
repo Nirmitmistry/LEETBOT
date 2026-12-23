@@ -3,7 +3,7 @@ scripts/rebuild_chroma.py — Safe Chroma rebuild for LEETBOT.
 
 This script:
   1. Backs up the existing chroma_db directory (renames to chroma_db_backup_<timestamp>)
-  2. Runs the current ingestion pipeline (chunker → OpenAI embedder → Chroma)
+  2. Runs the current ingestion pipeline (chunker → Gemini embedder → Chroma)
   3. Validates the resulting corpus
 
 Usage
@@ -14,7 +14,7 @@ Usage
 
 Why rebuild?
 ------------
-Rebuild older snapshots using the configured OpenAI embedding model and current
+Rebuild older snapshots using the configured Gemini embedding model and current
 chunk schema so Chroma and BM25 use the same corpus.
 """
 
@@ -35,6 +35,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from backend.config import settings
+from backend.embeddings import validate_embedding_metadata
 
 
 # ---------------------------------------------------------------------------
@@ -59,7 +60,7 @@ def _validate(chroma_path: Path) -> bool:
     Returns True if all checks pass.
     """
     import chromadb
-    from backend.rag.bm25_index import warm_bm25_index, is_ready
+    from backend.rag.bm25_index import warm_bm25_index
     from langchain_chroma import Chroma
 
     print("\n=== Validation ===")
@@ -69,6 +70,7 @@ def _validate(chroma_path: Path) -> bool:
     try:
         raw_client = chromadb.PersistentClient(path=str(chroma_path))
         col = raw_client.get_collection(settings.CHROMA_COLLECTION)
+        validate_embedding_metadata(col.metadata)
         total = col.count()
         print(f"  ✓ Chroma collection '{settings.CHROMA_COLLECTION}': {total:,} vectors")
         if total == 0:
@@ -118,11 +120,12 @@ def _validate(chroma_path: Path) -> bool:
             sample = col.get(ids=[ids[0]], include=["embeddings"])
             dim = len(sample["embeddings"][0])
             print(f"  ✓ Embedding dimensions: {dim}")
-            if settings.OPENAI_EMBEDDING_MODEL == "text-embedding-3-small" and dim != 1536:
-                print("  ✗ ERROR: Expected 1536 dimensions for text-embedding-3-small.")
+            if dim != settings.GEMINI_EMBEDDING_DIMENSIONS:
+                print(f"  ✗ ERROR: Expected {settings.GEMINI_EMBEDDING_DIMENSIONS} dimensions.")
                 ok = False
     except Exception as exc:
-        print(f"  ⚠ Could not check embedding dimensions: {exc}")
+        print(f"  ✗ Could not check embedding dimensions: {exc}")
+        ok = False
 
     # ── doc_id → Chroma ID mapping ────────────────────────────────────────────
     try:
@@ -141,15 +144,10 @@ def _validate(chroma_path: Path) -> bool:
 
     # ── BM25 ──────────────────────────────────────────────────────────────────
     try:
-        from langchain_openai import OpenAIEmbeddings
-        embeddings = OpenAIEmbeddings(
-            model=settings.OPENAI_EMBEDDING_MODEL,
-            openai_api_key=settings.OPENAI_API_KEY,
-        )
         chroma_lc = Chroma(
             collection_name=settings.CHROMA_COLLECTION,
-            embedding_function=embeddings,
             persist_directory=str(chroma_path),
+            create_collection_if_not_exists=False,
         )
         n_bm25 = warm_bm25_index(chroma_lc)
         if n_bm25 == 0:
@@ -206,7 +204,7 @@ def main() -> None:
     print("=== LEETBOT Chroma Rebuild ===")
     print(f"  Chroma path    : {chroma_path}")
     print(f"  Collection     : {settings.CHROMA_COLLECTION}")
-    print(f"  Embed model    : {settings.OPENAI_EMBEDDING_MODEL}")
+    print(f"  Embed model    : {settings.GEMINI_EMBEDDING_MODEL}")
     print(f"  MongoDB db     : {settings.MONGO_DB_NAME}")
     print()
 

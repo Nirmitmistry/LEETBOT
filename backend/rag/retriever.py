@@ -253,7 +253,16 @@ async def retrieve_and_rerank(
 
     do_hybrid = use_hybrid if use_hybrid is not None else settings.HYBRID_RETRIEVAL
 
-    if do_hybrid:
+    if chroma.embeddings is None:
+        from backend.rag.bm25_index import bm25_retrieve
+
+        chunk_hits = await asyncio.to_thread(
+            bm25_retrieve,
+            query,
+            candidate_k or settings.RERANKER_CANDIDATE_K,
+            metadata_filter=chroma_filter,
+        )
+    elif do_hybrid:
         from backend.rag.hybrid_retriever import hybrid_retrieve
         chunk_hits = await hybrid_retrieve(
             query=query,

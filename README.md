@@ -27,7 +27,7 @@ The backend runs a production RAG pipeline over a 3,000+ problem dataset: hybrid
 │  │    Specific    ──► Multi-query (2–3 reformulations)           │   │
 │  │                          │                                    │   │
 │  │  Hybrid Retrieval (HYBRID_RETRIEVAL=true)                     │   │
-│  │    Dense leg  ──► Chroma cosine similarity (OpenAI embeds)    │   │
+│  │    Dense leg  ──► Chroma cosine similarity (Gemini embeds)    │   │
 │  │    Sparse leg ──► BM25 in-process (rank-bm25)                 │   │
 │  │    Fusion     ──► Reciprocal Rank Fusion (RRF)                │   │
 │  │                          │                                    │   │
@@ -49,13 +49,13 @@ The backend runs a production RAG pipeline over a 3,000+ problem dataset: hybrid
           ▼                    ▼                    ▼
    MongoDB Atlas           Chroma DB            Redis
    (problems, users,    (vector chunks,      (semantic hint
-    hint_sessions)       OpenAI embeds)        cache)
+    hint_sessions)       Gemini embeds)        cache)
 
 ─────────────────── Offline Pipelines ───────────────────
 
   scraper/               ingestion/
   fetch.py  ──►          chunker.py  ──►  Typed chunks
-  clean.py  ──►          embedder.py ──►  OpenAI embeds
+  clean.py  ──►          embedder.py ──►  Gemini embeds
   upload.py ──► MongoDB  indexer.py  ──►  Chroma upsert
 ```
 
@@ -82,12 +82,12 @@ The backend runs a production RAG pipeline over a 3,000+ problem dataset: hybrid
 **Backend**
 - FastAPI (Python 3.11+), fully async
 - MongoDB Atlas — problems, users, hint sessions
-- Chroma (local) — vector store, OpenAI `text-embedding-3-small` (1536 dims)
-- Google Gemini — LLM inference (hints, chat, complexity, recommendations)
+- Chroma (local) — vector store, with BM25 keyword search for legacy snapshots
+- Google Gemini — LLM inference and `gemini-embedding-001` text embeddings (768 dimensions)
 - Redis + RedisVL — semantic response cache (HNSW per scope)
 - `rank-bm25` — BM25 sparse retrieval
 - `sentence-transformers` — local CrossEncoder reranker (`BAAI/bge-reranker-large`)
-- LangChain (`langchain-google-genai`, `langchain-chroma`, `langchain-openai`)
+- LangChain (`langchain-google-genai`, `langchain-chroma`)
 - JWT (`python-jose`) + `passlib[bcrypt]`
 
 **Data Pipelines**
@@ -137,7 +137,7 @@ LEETBOT/
 │
 ├── ingestion/
 │   ├── chunker.py            # Splits problem docs into typed semantic chunks
-│   ├── embedder.py           # OpenAI text-embedding-3-small
+│   ├── embedder.py           # Shared Gemini embeddings
 │   ├── indexer.py            # Idempotent upsert into Chroma by doc_id
 │   └── run.py                # Batched pipeline with retry on 429
 │
@@ -161,8 +161,7 @@ LEETBOT/
 - Node.js 24
 - Git LFS for the bundled Chroma snapshot
 - MongoDB Atlas cluster
-- OpenAI API key (embeddings)
-- Google Gemini API key (LLM inference)
+- Google Gemini API key (generation and embeddings)
 - Redis with vector search, if using the optional semantic cache
 
 ### 1. Clone and install
@@ -220,10 +219,10 @@ cd frontend && npm run dev
 |---|---|---|---|
 | `MONGO_URI` | — | ✓ | MongoDB Atlas connection string |
 | `MONGO_DB_NAME` | `leetbot_db` | | Database name |
-| `OPENAI_API_KEY` | — | ✓ | OpenAI key — used for Chroma embeddings and semantic cache |
-| `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | | Embedding model (1536 dims) |
-| `GEMINI_API_KEY` | — | ✓ | Gemini key — used for all LLM inference |
+| `GEMINI_API_KEY` | — | ✓ | Gemini key for generation, Chroma embeddings, and the optional semantic cache |
 | `GEMINI_MODEL_NAME` | `gemini-3.6-flash` | | LLM model for hints, chat, complexity, recommendations |
+| `GEMINI_EMBEDDING_MODEL` | `models/gemini-embedding-001` | | Text embedding model used by the Gemini index |
+| `GEMINI_EMBEDDING_DIMENSIONS` | `768` | | Vector dimensions. Changing the model or dimensions requires rebuilding the index. |
 | `JWT_SECRET` | — | ✓ | Random hex string |
 | `JWT_EXPIRE_MINUTES` | `1440` | | Token TTL (24 hours) |
 | `CORS_ORIGINS` | `http://localhost:5173` | | Comma-separated allowed origins |
@@ -312,13 +311,25 @@ python scripts/rebuild_chroma.py
 
 The scraper requires `LEETCODE_SESSION` (your LeetCode session cookie) in `.env`.
 
+### Migrate an existing Chroma snapshot to Gemini
+
+The bundled snapshot supports BM25 keyword retrieval immediately. To restore dense retrieval, re-embed its stored documents in a separate directory. The migration keeps document IDs and metadata and resumes by skipping vectors already written. Gemini rate limits can extend the rebuild. [Gemini embedding documentation](https://ai.google.dev/gemini-api/docs/embeddings)
+
+```powershell
+$env:CHROMA_PATH = "./build/chroma-gemini"
+python -m scripts.migrate_chroma --source ./chroma_db --batch-size 100
+python -m scripts.check_chroma
+```
+
+Once the migration finishes and validation passes, point the local API at the new directory. For Render, replace the deployed Chroma snapshot with the validated Gemini snapshot and redeploy. Keep the old snapshot as a backup. The `/health` response reports the active retrieval mode.
+
 ---
 
 ## Deployment
 
 1. **Prepare MongoDB.** Use an Atlas database with the problem corpus that matches the Chroma snapshot and allow connections from the Render service. With the target `MONGO_URI` and database settings in your local environment, run `python scripts/create_indexes.py` once before accepting traffic. Use the scraper in the data pipeline section if the database still needs problem documents.
-2. **Create the Render API from the repository-root Blueprint.** Supply `MONGO_URI`, `MONGO_DB_NAME`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `JWT_SECRET`, and `CORS_ORIGINS` in Render. Set `MONGO_DB_NAME` to the populated database and adjust `MONGO_PROBLEMS_COLLECTION` if it uses a custom collection. Use the frontend's planned HTTPS origin for CORS and keep the same JWT secret across redeploys to preserve sessions. Choose a different `GEMINI_MODEL_NAME` in Render if your key requires it. [Render Blueprint documentation](https://render.com/docs/blueprint-spec)
+2. **Create the Render API from the repository-root Blueprint.** Supply `MONGO_URI`, `MONGO_DB_NAME`, `GEMINI_API_KEY`, `JWT_SECRET`, and `CORS_ORIGINS` in Render. Set `MONGO_DB_NAME` to the populated database and adjust `MONGO_PROBLEMS_COLLECTION` if it uses a custom collection. Use the frontend's planned HTTPS origin for CORS and keep the same JWT secret across redeploys to preserve sessions. Choose a different `GEMINI_MODEL_NAME` in Render if your key requires it. [Render Blueprint documentation](https://render.com/docs/blueprint-spec)
 3. **Deploy the frontend in Vercel.** Import the same repository, select `frontend` as the root directory, and set `VITE_API_URL` to the Render API's HTTPS URL in the Production environment. The build uses `npm ci` and the SPA rewrite serves direct links such as `/login`. If Vercel assigns a different frontend domain, update `CORS_ORIGINS` in Render to match. Use comma-separated exact origins without trailing slashes for additional domains. [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite)
-4. **Verify the live deployment.** Request `https://<api-host>/health` and expect HTTP 200 with connected MongoDB and a nonempty vector store. Open the frontend, register or sign in, load a problem, and request a hint or send a chat message to exercise both model providers.
+4. **Verify the live deployment.** Request `https://<api-host>/health` and expect HTTP 200 with connected MongoDB and a nonempty Chroma collection. Open the frontend, register or sign in, load a problem, and request a hint or send a chat message to exercise Gemini.
 
-The Render build verifies the bundled Chroma index with a vector query and downloads any unresolved LFS objects from the public GitHub repository at the deployed commit. Keep the LFS objects available on GitHub and use `text-embedding-3-small` with this snapshot. A different corpus or embedding model requires a matching rebuilt snapshot. The API uses a single worker and keeps hybrid retrieval enabled. The Blueprint disables the local reranker, and the semantic cache is optional. Add `REDIS_URL` with a vector-search-capable Redis endpoint to enable it.
+The Render build checks that the bundled Chroma snapshot contains searchable text. When a Gemini index is installed, it also downloads unresolved Git LFS objects and verifies dense retrieval with a vector query. The API uses a single worker. The Blueprint disables the local reranker, and the semantic cache is optional. Add `REDIS_URL` with a vector-search-capable Redis endpoint to enable the Gemini-backed cache.

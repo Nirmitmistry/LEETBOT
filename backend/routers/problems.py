@@ -3,6 +3,7 @@ from pymongo.database import Database
 
 from backend.db import get_db, get_chroma
 from backend.models.schemas import ProblemDetail, SearchResponse, ProblemSummary, ComplexityInfo
+from backend.rag.bm25_index import bm25_retrieve
 from langchain_chroma import Chroma
 
 router = APIRouter()
@@ -48,9 +49,16 @@ def search_problems(
 ):
     where_filter = {"hint_stage": 0}
     if difficulty:
-        where_filter["difficulty"] = difficulty
+        where_filter["difficulty"] = difficulty.strip().lower()
 
-    docs = chroma.similarity_search(query=q, k=top_k, filter=where_filter)
+    if chroma.embeddings is None:
+        docs = bm25_retrieve(q, k=top_k, metadata_filter=where_filter)
+    else:
+        chroma_filter = (
+            {"$and": [{key: value} for key, value in where_filter.items()]}
+            if difficulty else where_filter
+        )
+        docs = chroma.similarity_search(query=q, k=top_k, filter=chroma_filter)
 
     slugs = [d.metadata.get("slug") for d in docs if d.metadata.get("slug")]
     cursor = db["problems"].find({"slug": {"$in": slugs}}, {"_id": 0})

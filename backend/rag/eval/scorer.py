@@ -56,8 +56,9 @@ def _get_ragas_llm_and_embeddings():
     """
     from ragas.llms import LangchainLLMWrapper          # type: ignore
     from ragas.embeddings import LangchainEmbeddingsWrapper  # type: ignore
-    from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
+    from langchain_google_genai import ChatGoogleGenerativeAI
     from backend.config import settings
+    from backend.embeddings import get_embedder
 
     llm = LangchainLLMWrapper(
         ChatGoogleGenerativeAI(
@@ -66,12 +67,7 @@ def _get_ragas_llm_and_embeddings():
             temperature=0.0,
         )
     )
-    embeddings = LangchainEmbeddingsWrapper(
-        GoogleGenerativeAIEmbeddings(
-            model=settings.GEMINI_EMBEDDING_MODEL,
-            google_api_key=settings.GEMINI_API_KEY,
-        )
-    )
+    embeddings = LangchainEmbeddingsWrapper(get_embedder(task_type="SEMANTIC_SIMILARITY"))
     return llm, embeddings
 
 

@@ -6,6 +6,7 @@ from functools import lru_cache
 from typing import Optional
 
 from backend.config import settings
+from backend.embeddings import embedding_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,24 @@ def _get_redis_client():
 
 
 def _make_index_name(problem_id: str, stage: int) -> str:
-    return f"leetbot:hints:{problem_id}:{stage}"
+    metadata = embedding_metadata()
+    return (
+        f"leetbot:hints:{metadata['embedding_model']}:"
+        f"{metadata['embedding_dimensions']}:{problem_id}:{stage}"
+    )
+
+
+@lru_cache(maxsize=1)
+def _get_vectorizer():
+    from redisvl.utils.vectorize import GoogleGenAIVectorizer
+
+    return GoogleGenAIVectorizer(
+        model=settings.GEMINI_EMBEDDING_MODEL.removeprefix("models/"),
+        api_config={"backend": "gemini", "api_key": settings.GEMINI_API_KEY},
+        task_type="SEMANTIC_SIMILARITY",
+        output_dimensionality=settings.GEMINI_EMBEDDING_DIMENSIONS,
+        http_options={"timeout": 5000},
+    )
 
 
 @lru_cache(maxsize=256)
@@ -46,17 +64,12 @@ def _get_semantic_cache(problem_id: str, stage: int):
 
     try:
         from redisvl.extensions.cache.llm import SemanticCache
-        from redisvl.utils.vectorize import OpenAITextVectorizer
-
         return SemanticCache(
             name=_make_index_name(problem_id, stage),
             redis_client=_get_redis_client(),
             distance_threshold=1.0 - settings.SEMANTIC_CACHE_THRESHOLD,
             ttl=settings.SEMANTIC_CACHE_TTL_S,
-            vectorizer=OpenAITextVectorizer(
-                model=settings.OPENAI_EMBEDDING_MODEL,
-                api_config={"api_key": settings.OPENAI_API_KEY, "timeout": 5.0},
-            ),
+            vectorizer=_get_vectorizer(),
         )
     except Exception as exc:
         logger.warning(

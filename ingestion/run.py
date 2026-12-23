@@ -16,13 +16,13 @@ How --reingest works
 --------------------
 - Skips the "already indexed?" check so every problem goes through the
   chunker again.
-- upsert_documents() deletes old vectors by doc_id before inserting new
-  ones, so there are zero duplicate vectors in Chroma after re-ingestion.
+- upsert_documents() replaces existing vectors with the same doc_id.
 - Safe to interrupt and restart: already-updated problems just get
   upserted again (idempotent).
 """
 
 import argparse
+import os
 import time
 from dotenv import load_dotenv
 from pymongo import MongoClient
@@ -34,15 +34,7 @@ from ingestion.chunker import chunk_problem
 from ingestion.embedder import get_embedder
 from ingestion.indexer import get_vectorstore, upsert_documents, collection_stats
 
-# ---------------------------------------------------------------------------
-# OpenAI text-embedding-3-small has no daily quota.
-# Rate limit: 1,000,000 tokens/min — effectively unlimited for this dataset.
-# INGESTION_BATCH_DELAY_S defaults to 0; set to a non-zero value only if you
-# hit 429s on a low-tier OpenAI plan.
-# ---------------------------------------------------------------------------
-_BATCH_DELAY_S: float = float(
-    __import__("os").getenv("INGESTION_BATCH_DELAY_S", "0")
-)  # seconds to sleep between Chroma upsert batches (0 = no delay for OpenAI)
+_BATCH_DELAY_S = float(os.getenv("INGESTION_BATCH_DELAY_S", "0"))
 
 
 def _parse_args() -> argparse.Namespace:
@@ -53,7 +45,7 @@ def _parse_args() -> argparse.Namespace:
         default=False,
         help=(
             "Re-chunk and re-index all problems (or only --ids if specified). "
-            "Old vectors are deleted and replaced; no duplicates are created."
+            "Vectors with the same document ID are replaced."
         ),
     )
     parser.add_argument(
@@ -205,8 +197,7 @@ def _process_batch(
                 f"  Indexed problems {processed + 1}–{end}/{total} "
                 f"({len(all_chunks)} chunks upserted)"
             )
-            # Rate-limit guard: pause so we don't exceed Gemini free-tier quota
-            # (100 embedContent requests/min). Skip delay after the final batch.
+            # Respect the project's configured delay between batches.
             if end < total and _BATCH_DELAY_S > 0:
                 print(f"  [rate limit] sleeping {_BATCH_DELAY_S:.0f}s …")
                 time.sleep(_BATCH_DELAY_S)
@@ -224,7 +215,7 @@ def _process_batch(
                 )
                 time.sleep(wait_s)
             else:
-                print(f"  [upsert error] batch starting at {processed + 1}: {e}")
+                raise RuntimeError(f"Failed to index batch starting at {processed + 1}") from e
 
 
 if __name__ == "__main__":

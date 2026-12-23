@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Validate inference and authentication settings before starting the service.
-    _ = settings.GEMINI_API_KEY, settings.OPENAI_API_KEY, settings.JWT_SECRET
+    _ = settings.GEMINI_API_KEY, settings.JWT_SECRET
     try:
         await connect_db()
         yield
@@ -86,7 +86,12 @@ def health_check():
         chroma = get_chroma()
         count = chroma._collection.count()
         if count:
-            health["vector_store"] = f"available ({count} vectors)"
+            if chroma.embeddings is None:
+                health["vector_store"] = f"available ({count} documents)"
+                health["retrieval"] = "keyword"
+            else:
+                health["vector_store"] = f"available ({count} vectors)"
+                health["retrieval"] = "hybrid" if settings.HYBRID_RETRIEVAL else "dense"
         else:
             health["vector_store"] = "empty"
             health["status"] = "degraded"

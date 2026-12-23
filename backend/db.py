@@ -1,13 +1,13 @@
 import logging
 from pathlib import Path
 
+import chromadb
 from pymongo import MongoClient
 from pymongo.database import Database
 
 from langchain_chroma import Chroma
-from langchain_openai import OpenAIEmbeddings
-
 from backend.config import settings
+from backend.embeddings import get_embedder, has_gemini_embeddings
 
 logger = logging.getLogger(__name__)
 # Chroma 1.0.12 emits telemetry errors even when telemetry is disabled.
@@ -35,38 +35,41 @@ async def connect_db() -> None:
         if not (Path(chroma_path) / "chroma.sqlite3").is_file():
             raise RuntimeError(f"Chroma snapshot is missing at {chroma_path}")
 
-        embeddings = OpenAIEmbeddings(
-            model=settings.OPENAI_EMBEDDING_MODEL,
-            openai_api_key=settings.OPENAI_API_KEY,
+        client = chromadb.PersistentClient(
+            path=chroma_path, settings=chromadb.Settings(anonymized_telemetry=False)
         )
-        _chroma = Chroma(
+        collection = client.get_collection(settings.CHROMA_COLLECTION)
+        dense_ready = has_gemini_embeddings(collection.metadata)
+        chroma = Chroma(
+            client=client,
             collection_name=settings.CHROMA_COLLECTION,
-            embedding_function=embeddings,
-            persist_directory=chroma_path,
+            embedding_function=get_embedder() if dense_ready else None,
             create_collection_if_not_exists=False,
         )
-
-        try:
-            count = _chroma._collection.count()
-        except Exception:
-            count = 0
+        count = collection.count()
 
         logger.info(
-            "Chroma ready — path=%s  collection=%s  vectors=%d",
+            "Chroma ready — path=%s  collection=%s  documents=%d",
             chroma_path,
             settings.CHROMA_COLLECTION,
             count,
         )
 
-        if settings.HYBRID_RETRIEVAL:
+        if settings.HYBRID_RETRIEVAL or not dense_ready:
+            n_indexed = 0
             try:
                 from backend.rag.bm25_index import warm_bm25_index
-                n_indexed = warm_bm25_index(_chroma)
+                n_indexed = warm_bm25_index(chroma)
                 logger.info("BM25 sparse index ready — %d chunks", n_indexed)
             except RuntimeError as exc:
                 logger.warning("BM25 warm-up skipped (rank_bm25 not installed?): %s", exc)
             except Exception as exc:
                 logger.warning("BM25 warm-up failed (non-fatal): %s", exc)
+            if not dense_ready and not n_indexed:
+                raise RuntimeError("Keyword retrieval could not load the existing Chroma documents")
+        if not dense_ready:
+            logger.info("Using keyword retrieval until a Gemini Chroma index is installed")
+        _chroma = chroma
 
     except Exception as exc:
         logger.warning("Chroma initialisation failed (non-fatal): %s", exc)

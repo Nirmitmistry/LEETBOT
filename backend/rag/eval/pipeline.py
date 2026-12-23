@@ -37,6 +37,7 @@ from pymongo import MongoClient
 from pymongo.database import Database
 
 from backend.config import settings
+from backend.embeddings import get_embedder, validate_embedding_metadata
 from backend.rag.retriever import retrieve_and_rerank
 from backend.rag.eval.schema import GoldenEntry, QueryResult
 
@@ -85,8 +86,6 @@ def _open_connections() -> tuple[MongoClient, Database, Chroma]:
     Open MongoDB and Chroma connections for a standalone eval run.
     Returns (client, db, chroma).  Caller must call ``client.close()`` after.
     """
-    from ingestion.embedder import get_embedder
-
     # MongoDB
     client = MongoClient(settings.MONGO_URI, serverSelectionTimeoutMS=10_000)
     db = client[settings.MONGO_DB_NAME]
@@ -100,6 +99,7 @@ def _open_connections() -> tuple[MongoClient, Database, Chroma]:
         persist_directory=settings.CHROMA_PATH,
         create_collection_if_not_exists=False,
     )
+    validate_embedding_metadata(chroma._collection.metadata)
     count = chroma._collection.count()
     logger.info("Eval: Chroma ready (%d vectors)", count)
 

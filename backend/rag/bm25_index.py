@@ -66,7 +66,9 @@ def is_ready() -> bool:
     return _bm25_model is not None
 
 
-def bm25_retrieve(query: str, k: int = 20) -> list[Document]:
+def bm25_retrieve(
+    query: str, k: int = 20, *, metadata_filter: dict[str, Any] | None = None
+) -> list[Document]:
     with _bm25_lock:
         model = _bm25_model
         corpus = _corpus
@@ -80,9 +82,14 @@ def bm25_retrieve(query: str, k: int = 20) -> list[Document]:
         return []
 
     scores: list[float] = model.get_scores(tokens).tolist()
+    criteria = (metadata_filter or {}).items()
 
     ranked = sorted(
-        ((score, document) for score, document in zip(scores, corpus) if score > 0.0),
+        (
+            (score, document)
+            for score, document in zip(scores, corpus)
+            if score > 0.0 and all(document.metadata.get(key) == value for key, value in criteria)
+        ),
         key=lambda x: x[0],
         reverse=True,
     )

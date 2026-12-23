@@ -36,14 +36,6 @@ class _Settings:
         return os.getenv("CHROMA_COLLECTION", "leetcode_chunks")
 
     @property
-    def OPENAI_API_KEY(self) -> str:
-        return _require("OPENAI_API_KEY")
-
-    @property
-    def OPENAI_EMBEDDING_MODEL(self) -> str:
-        return os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
-
-    @property
     def GEMINI_API_KEY(self) -> str:
         return _require("GEMINI_API_KEY")
 
@@ -54,6 +46,10 @@ class _Settings:
     @property
     def GEMINI_EMBEDDING_MODEL(self) -> str:
         return os.getenv("GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001")
+
+    @property
+    def GEMINI_EMBEDDING_DIMENSIONS(self) -> int:
+        return int(os.getenv("GEMINI_EMBEDDING_DIMENSIONS", "768"))
 
     @property
     def JWT_SECRET(self) -> str:

@@ -8,9 +8,6 @@ services:
     healthCheckPath: /health
 
     envVars:
-      - key: OPENAI_API_KEY
-        sync: false
-
       - key: MONGO_URI
         sync: false
 

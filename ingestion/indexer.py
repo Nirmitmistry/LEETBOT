@@ -1,9 +1,8 @@
 """
 indexer.py — Chroma vector-store helpers for LEETBOT ingestion.
 
-upsert_documents() is a true upsert: it deletes any existing vectors whose
-doc_id matches before inserting the new ones.  This allows re-ingestion
-(re-chunking) to update stale vectors without creating duplicates.
+upsert_documents() replaces vectors whose doc_id matches. Re-ingestion can
+update existing chunks without creating duplicates.
 """
 
 from dotenv import load_dotenv
@@ -21,41 +20,34 @@ load_dotenv()
 logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
 
 from backend.config import settings  # noqa: E402
+from backend.embeddings import embedding_metadata, validate_embedding_metadata  # noqa: E402
 
 
-def get_vectorstore(embedder: Embeddings) -> Chroma:
+def get_vectorstore(embedder: Embeddings, *, migrating: bool = False) -> Chroma:
     _settings = chromadb.config.Settings(
         is_persistent=True,
         persist_directory=settings.CHROMA_PATH,
         anonymized_telemetry=False,
     )
     chroma_client = chromadb.Client(_settings)
-    return Chroma(
+    metadata = {"hnsw:space": "cosine", **embedding_metadata()}
+    if migrating:
+        metadata["embedding_migration_pending"] = True
+    vectorstore = Chroma(
         client=chroma_client,
         collection_name=settings.CHROMA_COLLECTION,
         embedding_function=embedder,
-        collection_metadata={"hnsw:space": "cosine"},
+        collection_metadata=metadata,
     )
+    validate_embedding_metadata(vectorstore._collection.metadata, allow_incomplete=migrating)
+    return vectorstore
 
 
 def upsert_documents(vectorstore: Chroma, documents: list[Document]) -> None:
-    """
-    Upsert documents by doc_id.
-
-    Strategy: delete any existing vectors with the same IDs first, then add.
-    This guarantees that re-ingestion updates chunk text/metadata without
-    leaving stale or duplicate vectors behind.
-    """
-    ids = [doc.metadata["doc_id"] for doc in documents]
-
-    # Delete existing vectors for these IDs (no-op if they don't exist)
-    try:
-        vectorstore._collection.delete(ids=ids)
-    except Exception:
-        # Collection may be empty or IDs may not exist — safe to ignore
-        pass
-
-    vectorstore.add_documents(documents=documents, ids=ids)
+    """Upsert by doc_id after embedding completes."""
+    vectorstore.add_documents(
+        documents=documents, ids=[doc.metadata["doc_id"] for doc in documents]
+    )
 
 
 def get_existing_problem_ids(vectorstore: Chroma) -> set[str]:

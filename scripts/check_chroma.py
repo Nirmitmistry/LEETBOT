@@ -13,6 +13,7 @@ from chromadb.config import Settings
 import requests
 
 from backend.config import settings
+from backend.embeddings import has_gemini_embeddings
 
 
 LFS_POINTER = re.compile(
@@ -62,17 +63,23 @@ def main() -> None:
     path = Path(settings.CHROMA_PATH)
     if not (path / "chroma.sqlite3").is_file():
         raise RuntimeError(f"Chroma snapshot is missing at {path}")
-    for binary in path.glob("*/*.bin"):
-        materialize_lfs_file(binary)
-
     client = chromadb.PersistentClient(str(path), settings=Settings(anonymized_telemetry=False))
     collection = client.get_collection(settings.CHROMA_COLLECTION)
+    if not has_gemini_embeddings(collection.metadata):
+        sample = collection.get(limit=1, include=["documents"])
+        if not sample["documents"] or not sample["documents"][0]:
+            raise RuntimeError(f"Chroma collection {collection.name} has no searchable documents")
+        print(f"Chroma text ready for keyword retrieval ({collection.count():,} documents)")
+        return
+
+    for binary in path.glob("*/*.bin"):
+        materialize_lfs_file(binary)
     sample = collection.get(limit=1, include=["embeddings"])
     if not sample["ids"]:
         raise RuntimeError(f"Chroma collection {collection.name} is empty")
     vector = sample["embeddings"][0]
-    if settings.OPENAI_EMBEDDING_MODEL == "text-embedding-3-small" and len(vector) != 1536:
-        raise RuntimeError("Chroma snapshot must use 1536-dimensional text-embedding-3-small vectors")
+    if len(vector) != settings.GEMINI_EMBEDDING_DIMENSIONS:
+        raise RuntimeError("Chroma index vector dimensions do not match the Gemini configuration")
     result = collection.query(query_embeddings=[vector], n_results=1, include=[])
     if not result["ids"][0]:
         raise RuntimeError(f"Chroma collection {collection.name} returned no results")
