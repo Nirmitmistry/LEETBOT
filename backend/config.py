@@ -66,7 +66,8 @@ class _Settings:
     @property
     def CORS_ORIGINS(self) -> list[str]:
         raw = os.getenv("CORS_ORIGINS", "http://localhost:5173")
-        return [o.strip() for o in raw.split(",") if o.strip()]
+        # Browser Origin headers never include a trailing slash.
+        return [origin for item in raw.split(",") if (origin := item.strip().rstrip("/"))]
 
     @property
     def LEETCODE_SESSION(self) -> str:

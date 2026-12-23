@@ -12,7 +12,7 @@ const API = axios.create({
 API.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && error.config?.headers?.Authorization) {
       localStorage.removeItem('leetbot_token');
       localStorage.removeItem('leetbot_user');
       window.location.href = '/login';
@@ -20,6 +20,14 @@ API.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+function authError(error, fallback) {
+  if (!error.response || error.response.status >= 500) {
+    return 'Cannot reach the sign-in service. Please try again later.';
+  }
+  const detail = error.response.data?.detail;
+  return typeof detail === 'string' ? detail : fallback;
+}
 
 export function AppProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem('leetbot_token'));
@@ -74,8 +82,7 @@ export function AppProvider({ children }) {
       toast.success('Welcome back!');
       return data;
     } catch (err) {
-      const msg = err.response?.data?.detail || 'Login failed';
-      toast.error(msg);
+      toast.error(authError(err, 'Login failed'));
       throw err;
     } finally {
       setLoading(false);
@@ -93,8 +100,7 @@ export function AppProvider({ children }) {
       toast.success('Account created successfully!');
       return data;
     } catch (err) {
-      const msg = err.response?.data?.detail || 'Registration failed';
-      toast.error(msg);
+      toast.error(authError(err, 'Registration failed'));
       throw err;
     } finally {
       setLoading(false);

@@ -1,6 +1,7 @@
 {
   "framework": "vite",
   "installCommand": "npm ci",
+  "buildCommand": "VITE_API_URL=https://leetbot-api.onrender.com npm run build",
   "rewrites": [
     {
       "source": "/(.*)",
