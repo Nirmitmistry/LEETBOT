@@ -1,8 +1,12 @@
 # LeetBot
 
+[**Try LeetBot live**](https://leetbot-lime.vercel.app/) · [Sign in](https://leetbot-lime.vercel.app/login) · [Create an account](https://leetbot-lime.vercel.app/register)
+
 A full-stack RAG-powered LeetCode assistant. It gives context-aware hints, complexity analysis, and personalised problem recommendations without handing you the answer.
 
-The backend runs a production RAG pipeline over a 3,000+ problem dataset: hybrid BM25 + dense retrieval, query transformation (HyDE / multi-query), cross-encoder reranking with lost-in-the-middle mitigation, and a Redis semantic cache.
+The live app searches over 3,000 problems using BM25 keyword search and dense LSA vectors. It combines the results with reciprocal rank fusion and reranks them using title, tag and statement matches. Gemini expands natural-language searches with HyDE or multiple query variants.
+
+The first request after inactivity may take a minute while the free Render service wakes up.
 
 ---
 
