@@ -67,8 +67,10 @@ async def connect_db() -> None:
                 logger.warning("BM25 warm-up failed (non-fatal): %s", exc)
             if not dense_ready and not n_indexed:
                 raise RuntimeError("Keyword retrieval could not load the existing Chroma documents")
-        if not dense_ready:
-            logger.info("Using keyword retrieval until a Gemini Chroma index is installed")
+        if not dense_ready and settings.HYBRID_RETRIEVAL:
+            from backend.rag import bm25_index
+            if bm25_index.statement_index is None:
+                logger.warning("LSA index missing, using keyword retrieval")
         _chroma = chroma
 
     except Exception as exc:

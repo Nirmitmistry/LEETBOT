@@ -3,7 +3,11 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from pathlib import Path
 from typing import Any
+
+from backend.config import settings
+from backend.rag.lsa import StatementIndex
 
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
@@ -13,6 +17,7 @@ logger = logging.getLogger(__name__)
 _bm25_lock = threading.Lock()
 _corpus: list[Document] = []
 _bm25_model: Any = None
+statement_index: StatementIndex | None = None
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9]+")
 
@@ -23,7 +28,7 @@ def _tokenise(text: str) -> list[str]:
 
 def warm_bm25_index(chroma: Chroma) -> int:
     """Build (or rebuild) the BM25 index from all Chroma documents. Returns doc count."""
-    global _corpus, _bm25_model
+    global _corpus, _bm25_model, statement_index
 
     try:
         from rank_bm25 import BM25Okapi  # type: ignore
@@ -54,7 +59,13 @@ def warm_bm25_index(chroma: Chroma) -> int:
     ]
     new_model = BM25Okapi([_tokenise(text) for text in documents_text])
 
+    path = Path(settings.CHROMA_PATH) / "statements.npz"
+    index = None
+    if settings.HYBRID_RETRIEVAL and chroma.embeddings is None and path.exists():
+        index = StatementIndex(path, new_corpus)
+
     with _bm25_lock:
+        statement_index = index
         _corpus = new_corpus
         _bm25_model = new_model
 

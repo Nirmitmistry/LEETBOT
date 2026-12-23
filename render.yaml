@@ -33,7 +33,16 @@ services:
         sync: false
 
       - key: RERANKER_BACKEND
-        value: "disabled"
+        value: "lexical"
+
+      - key: HYBRID_RETRIEVAL
+        value: "true"
+
+      - key: QUERY_TRANSFORM
+        value: "true"
+
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
 
       - key: ANONYMIZED_TELEMETRY
         value: "false"

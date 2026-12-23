@@ -86,7 +86,12 @@ def health_check():
         chroma = get_chroma()
         count = chroma._collection.count()
         if count:
-            if chroma.embeddings is None:
+            from backend.rag import bm25_index
+            health["reranker"] = settings.RERANKER_BACKEND
+            if bm25_index.statement_index is not None:
+                health["vector_store"] = f"available ({len(bm25_index.statement_index.docs)} LSA vectors)"
+                health["retrieval"] = "hybrid"
+            elif chroma.embeddings is None:
                 health["vector_store"] = f"available ({count} documents)"
                 health["retrieval"] = "keyword"
             else:
@@ -95,6 +100,7 @@ def health_check():
         else:
             health["vector_store"] = "empty"
             health["status"] = "degraded"
+        health["query_transform"] = settings.QUERY_TRANSFORM and health.get("retrieval") == "hybrid"
     except RuntimeError:
         health["vector_store"] = "unavailable"
         health["status"] = "degraded"

@@ -1,3 +1,6 @@
+import asyncio
+import re
+
 from fastapi import APIRouter, HTTPException, Depends, Query
 from pymongo.database import Database
 
@@ -5,7 +8,7 @@ from backend.auth.dependencies import get_current_user
 from backend.db import get_db, get_chroma
 from backend.models.schemas import ProblemDetail, SearchResponse, ProblemSummary, ComplexityInfo
 from backend.problem_search_quota import reserve_problem_search
-from backend.rag.bm25_index import bm25_retrieve
+from backend.rag.retriever import retrieve_and_rerank
 from langchain_chroma import Chroma
 
 router = APIRouter()
@@ -42,7 +45,7 @@ def get_all_problems(
 
 
 @router.get("/search", response_model=SearchResponse)
-def search_problems(
+async def search_problems(
     q:          str = Query(..., min_length=3, max_length=256, description="Natural language query"),
     top_k:      int = Query(5, ge=1, le=20),
     difficulty: str | None = Query(None),
@@ -53,24 +56,29 @@ def search_problems(
     q = q.strip()
     if len(q) < 3:
         raise HTTPException(status_code=422, detail="Enter at least 3 search characters.")
-    reserve_problem_search(db, current_user["user_id"])
+    await asyncio.to_thread(reserve_problem_search, db, current_user["user_id"])
 
-    where_filter = {"hint_stage": 0}
+    criteria = {"chunk_type": "statement"}
     if difficulty:
-        where_filter["difficulty"] = difficulty.strip().lower()
+        criteria["difficulty"] = difficulty.strip().lower()
 
-    if chroma.embeddings is None:
-        docs = bm25_retrieve(q, k=top_k, metadata_filter=where_filter)
-    else:
-        chroma_filter = (
-            {"$and": [{key: value} for key, value in where_filter.items()]}
-            if difficulty else where_filter
-        )
-        docs = chroma.similarity_search(query=q, k=top_k, filter=chroma_filter)
-
-    slugs = [d.metadata.get("slug") for d in docs if d.metadata.get("slug")]
-    cursor = db["problems"].find({"slug": {"$in": slugs}}, {"_id": 0})
-    results = [_to_summary(p) for p in cursor]
+    # Pin exact titles independently of the candidate cutoff.
+    slug = re.sub(r"[^a-z0-9]+", "-", q.lower()).strip("-")
+    exact_filter = {"slug": slug}
+    if difficulty:
+        exact_filter["difficulty"] = criteria["difficulty"]
+    collection = db["problems"]
+    exact = await asyncio.to_thread(collection.find_one, exact_filter, {"_id": 0})
+    docs = await retrieve_and_rerank(
+        query=q, chroma=chroma, db=db, top_n=top_k, chroma_filter=criteria,
+        use_query_transform=False if exact else None, preserve_order=True,
+    )
+    slugs = list(dict.fromkeys(d.metadata["slug"] for d in docs if d.metadata.get("slug")))
+    rows = await asyncio.to_thread(lambda: list(collection.find({"slug": {"$in": slugs}}, {"_id": 0})))
+    by_slug = {row["slug"]: row for row in rows}
+    results = [_to_summary(exact)] if exact else []
+    results.extend(_to_summary(by_slug[key]) for key in slugs if key in by_slug and not (exact and key == slug))
+    results = results[:top_k]
 
     return SearchResponse(results=results, query=q)
 

@@ -69,7 +69,9 @@ def main() -> None:
         sample = collection.get(limit=1, include=["documents"])
         if not sample["documents"] or not sample["documents"][0]:
             raise RuntimeError(f"Chroma collection {collection.name} has no searchable documents")
-        print(f"Chroma text ready for keyword retrieval ({collection.count():,} documents)")
+        if settings.HYBRID_RETRIEVAL:
+            from backend.rag.lsa import build_index
+            build_index(collection, path / "statements.npz")
         return
 
     for binary in path.glob("*/*.bin"):

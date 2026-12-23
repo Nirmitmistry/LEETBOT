@@ -84,9 +84,9 @@ class _Settings:
     @property
     def RERANKER_BACKEND(self) -> str:
         value = os.getenv("RERANKER_BACKEND", "local").lower()
-        if value not in ("local", "cohere", "disabled"):
+        if value not in ("local", "cohere", "lexical", "disabled"):
             raise RuntimeError(
-                f"RERANKER_BACKEND must be 'local', 'cohere', or 'disabled', got '{value}'"
+                f"RERANKER_BACKEND must be 'local', 'cohere', 'lexical', or 'disabled', got '{value}'"
             )
         return value
 

@@ -48,9 +48,13 @@ async def _dense_retrieve(
     loop = asyncio.get_event_loop()
 
     def _search() -> list[Document]:
+        if chroma.embeddings is None:
+            index = bm25_index.statement_index
+            return index.search(query, k, chroma_filter or {}) if index is not None else []
         kwargs: dict[str, Any] = {"query": query, "k": k}
         if chroma_filter:
-            kwargs["filter"] = chroma_filter
+            kwargs["filter"] = ({"$and": [{key: value} for key, value in chroma_filter.items()]}
+                                if len(chroma_filter) > 1 else chroma_filter)
         return chroma.similarity_search(**kwargs)
 
     try:
@@ -60,11 +64,30 @@ async def _dense_retrieve(
         return []
 
 
-def _sparse_retrieve(query: str, k: int) -> list[Document]:
+def _sparse_retrieve(query: str, k: int, criteria) -> list[Document]:
     if not bm25_index.is_ready():
         logger.debug("BM25 index not ready — skipping sparse leg")
         return []
-    return bm25_index.bm25_retrieve(query, k=k)
+    return bm25_index.bm25_retrieve(query, k=k, metadata_filter=criteria)
+
+
+def _expand_terms(query):
+    aliases = {
+        "dp": "dynamic programming", "bfs": "breadth first search",
+        "dfs": "depth first search", "bst": "binary search tree",
+        "lcs": "longest common subsequence", "lis": "longest increasing subsequence",
+        "dsu": "disjoint set union find", "pq": "priority queue heap",
+    }
+    from backend.rag.lsa import tokens
+    return " ".join(aliases.get(term, term) for term in tokens(query))
+
+
+async def _bounded_transform(task, fallback):
+    try:
+        return await asyncio.wait_for(task, timeout=8)
+    except asyncio.TimeoutError:
+        logger.warning("Query transform timed out, keeping original query")
+        return fallback
 
 
 async def hybrid_retrieve(
@@ -87,12 +110,12 @@ async def hybrid_retrieve(
 
     if do_transform:
         if is_vague_query(query):
-            hyde_text = await generate_hyde(query)
-            query_variants_dense = [hyde_text]
-            query_variants_sparse = [hyde_text, query]
+            hyde_text = await _bounded_transform(generate_hyde(query), query)
+            query_variants_dense = list(dict.fromkeys([query, hyde_text]))
+            query_variants_sparse = query_variants_dense
             logger.debug("Query transform: HyDE applied for vague query")
         else:
-            query_variants_dense = await generate_multi_query(query, n=2)
+            query_variants_dense = await _bounded_transform(generate_multi_query(query, n=2), [query])
             query_variants_sparse = query_variants_dense
             logger.debug(
                 "Query transform: multi-query generated %d variants",
@@ -101,6 +124,12 @@ async def hybrid_retrieve(
     else:
         query_variants_dense = [query]
         query_variants_sparse = [query]
+
+    if do_transform:
+        expanded = _expand_terms(query)
+        if expanded and expanded != query.lower() and expanded.split() != query.lower().split():
+            query_variants_dense = list(dict.fromkeys([*query_variants_dense, expanded]))
+            query_variants_sparse = query_variants_dense
 
     dense_tasks = [
         _dense_retrieve(q, chroma, per_leg_k, chroma_filter)
@@ -112,7 +141,7 @@ async def hybrid_retrieve(
         loop = asyncio.get_event_loop()
         sparse_results: list[list[Document]] = await asyncio.gather(
             *[
-                loop.run_in_executor(None, _sparse_retrieve, q, per_leg_k)
+                loop.run_in_executor(None, _sparse_retrieve, q, per_leg_k, chroma_filter)
                 for q in query_variants_sparse
             ]
         )
@@ -133,4 +162,7 @@ async def hybrid_retrieve(
         k,
     )
 
+    logger.info("Retrieval variants=%d dense=%d sparse=%d fused=%d",
+                len(query_variants_dense), sum(map(len, dense_results)),
+                sum(map(len, sparse_results)), len(fused))
     return fused[:k]

@@ -10,6 +10,8 @@ from langchain_core.documents import Document
 from pymongo.database import Database
 
 from backend.config import settings
+from backend.rag import bm25_index
+from backend.rag.lsa import tokens
 
 logger = logging.getLogger(__name__)
 
@@ -179,18 +181,37 @@ def _hydrate_from_mongo(
     return hydrated
 
 
+def _score_lexical(query, docs):
+    """Blend fusion rank with normalized matches in title, tags and statement."""
+    terms = set(tokens(query))
+    phrase = " ".join(tokens(query))
+    scores = []
+    for rank, doc in enumerate(docs):
+        title = " ".join(tokens(doc.metadata.get("slug", "")))
+        tags = set(tokens(doc.metadata.get("tags", "")))
+        body = set(tokens(doc.page_content[:1500]))
+        score = 4 / (rank + 4) + 3 * (phrase == title) + (phrase in title)
+        score += (2 * len(terms.intersection(title.split())) + len(terms & tags)
+                  + len(terms & body)) / max(1, len(terms))
+        scores.append(score)
+    return scores
+
+
 def _rerank_sync(
     query: str,
     docs: list[Document],
     backend: str,
     threshold: float,
     top_n: int,
+    preserve_order: bool = False,
 ) -> list[Document]:
     if not docs:
         return []
 
     try:
-        if backend == "cohere":
+        if backend == "lexical":
+            scores = _score_lexical(query, docs)
+        elif backend == "cohere":
             scores = _score_cohere(query, docs)
         else:
             scores = _score_local(query, docs)
@@ -209,7 +230,8 @@ def _rerank_sync(
     scored.sort(key=lambda x: x[0], reverse=True)
     top = scored[:top_n]
 
-    if len(top) <= 2:
+    logger.info("Reranked candidates=%d selected=%d backend=%s", len(docs), len(top), backend)
+    if preserve_order or len(top) <= 2:
         return [d for _, d in top]
 
     reordered: list[Document | None] = [None] * len(top)
@@ -238,11 +260,12 @@ async def retrieve_and_rerank(
     top_n: int | None = None,
     threshold: float | None = None,
     chroma_filter: dict[str, Any] | None = None,
+    preserve_order: bool = False,
     use_hybrid: bool | None = None,
     use_query_transform: bool | None = None,
 ) -> list[Document]:
     """
-    Full retrieval pipeline: hybrid/dense retrieval → MongoDB hydration → cross-encoder rerank.
+    Full retrieval pipeline: hybrid/dense retrieval → MongoDB hydration → configured reranker.
 
     Pass use_hybrid=False or use_query_transform=False to override env defaults
     per-request (useful for A/B testing).
@@ -253,11 +276,10 @@ async def retrieve_and_rerank(
 
     do_hybrid = use_hybrid if use_hybrid is not None else settings.HYBRID_RETRIEVAL
 
-    if chroma.embeddings is None:
-        from backend.rag.bm25_index import bm25_retrieve
+    if chroma.embeddings is None and not (do_hybrid and bm25_index.statement_index is not None):
 
         chunk_hits = await asyncio.to_thread(
-            bm25_retrieve,
+            bm25_index.bm25_retrieve,
             query,
             candidate_k or settings.RERANKER_CANDIDATE_K,
             metadata_filter=chroma_filter,
@@ -272,7 +294,7 @@ async def retrieve_and_rerank(
             candidate_k=settings.HYBRID_CANDIDATE_K,
             chroma_filter=chroma_filter,
         )
-        if not chunk_hits:
+        if not chunk_hits and chroma.embeddings is not None:
             logger.warning("Hybrid retrieval returned nothing — falling back to dense-only")
             loop = asyncio.get_event_loop()
             chunk_hits = await loop.run_in_executor(
@@ -295,7 +317,7 @@ async def retrieve_and_rerank(
             ),
         )
 
-    hydrated = _hydrate_from_mongo(chunk_hits, db)
+    hydrated = await asyncio.to_thread(_hydrate_from_mongo, chunk_hits, db)
     if backend == "disabled":
         return hydrated[:n]
 
@@ -308,6 +330,7 @@ async def retrieve_and_rerank(
         backend,
         thresh,
         n,
+        preserve_order,
     )
 
     return reranked
