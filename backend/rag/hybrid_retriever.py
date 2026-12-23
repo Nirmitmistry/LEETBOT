@@ -84,7 +84,7 @@ def _expand_terms(query):
 
 async def _bounded_transform(task, fallback):
     try:
-        return await asyncio.wait_for(task, timeout=8)
+        return await asyncio.wait_for(task, timeout=15)
     except asyncio.TimeoutError:
         logger.warning("Query transform timed out, keeping original query")
         return fallback

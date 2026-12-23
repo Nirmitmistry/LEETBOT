@@ -3,8 +3,7 @@ from __future__ import annotations
 import logging
 import re
 
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.messages import HumanMessage
+import httpx
 
 from backend.config import settings
 
@@ -25,31 +24,38 @@ def is_vague_query(text: str) -> bool:
     return bool(_VAGUE_WORDS.search(text))
 
 
-def _get_llm() -> ChatGoogleGenerativeAI:
-    return ChatGoogleGenerativeAI(
-        model=settings.GEMINI_MODEL_NAME,
-        google_api_key=settings.GEMINI_API_KEY,
-        temperature=0.3,
-    )
+async def _rewrite(prompt: str) -> str:
+    # Keep the rewrite independent of the larger answer-generation model.
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent"
+    async with httpx.AsyncClient(timeout=14) as client:
+        response = await client.post(
+            url,
+            headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+            json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"maxOutputTokens": 256, "thinkingConfig": {"thinkingLevel": "minimal"}},
+            },
+        )
+        response.raise_for_status()
+        parts = response.json()["candidates"][0]["content"]["parts"]
+        return " ".join(part.get("text", "") for part in parts if not part.get("thought")).strip()
 
 
 async def generate_hyde(query: str) -> str:
     prompt = (
         "You are helping a student practising LeetCode problems.\n"
         "The student sent this vague message: \"{query}\"\n\n"
-        "Write a SHORT (2-4 sentence) hypothetical LeetCode editorial answer "
+        "Write a SHORT (1-2 sentence) hypothetical LeetCode editorial answer "
         "that would be relevant to what the student is probably asking about. "
         "Focus on algorithm patterns (e.g. sliding window, two pointers, DP). "
         "Do NOT mention the student. Output only the editorial text, nothing else."
     ).format(query=query)
 
     try:
-        llm = _get_llm()
-        response = await llm.ainvoke([HumanMessage(content=prompt)])
-        text = response.text.strip()
+        text = await _rewrite(prompt)
         if not text:
             raise ValueError("Empty HyDE response")
-        logger.debug("HyDE generated (%d chars) for query: %r", len(text), query[:60])
+        logger.info("HyDE generated (%d chars)", len(text))
         return text
     except Exception as exc:
         logger.warning("HyDE generation failed — falling back to raw query: %s", exc)
@@ -62,13 +68,11 @@ async def generate_multi_query(query: str, n: int = 3) -> list[str]:
         "Original question: \"{query}\"\n\n"
         "Write {n} different reformulations of this question that preserve the "
         "original intent but use different wording, synonyms, or perspectives. "
-        "Each reformulation on its own line. No numbering, no preamble."
+        "Limit each to 12 words. Each reformulation on its own line. No numbering, no preamble."
     ).format(query=query, n=n)
 
     try:
-        llm = _get_llm()
-        response = await llm.ainvoke([HumanMessage(content=prompt)])
-        raw = response.text.strip()
+        raw = await _rewrite(prompt)
         if not raw:
             raise ValueError("Empty multi-query response")
 
@@ -80,11 +84,7 @@ async def generate_multi_query(query: str, n: int = 3) -> list[str]:
                 seen.add(line)
                 reformulations.append(line)
 
-        logger.debug(
-            "Multi-query generated %d variants for query: %r",
-            len(reformulations) - 1,
-            query[:60],
-        )
+        logger.info("Multi-query generated %d variants", len(reformulations) - 1)
         return reformulations[:n + 1]
 
     except Exception as exc:
