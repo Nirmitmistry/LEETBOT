@@ -1,8 +1,10 @@
 from fastapi import APIRouter, HTTPException, Depends, Query
 from pymongo.database import Database
 
+from backend.auth.dependencies import get_current_user
 from backend.db import get_db, get_chroma
 from backend.models.schemas import ProblemDetail, SearchResponse, ProblemSummary, ComplexityInfo
+from backend.problem_search_quota import reserve_problem_search
 from backend.rag.bm25_index import bm25_retrieve
 from langchain_chroma import Chroma
 
@@ -41,12 +43,18 @@ def get_all_problems(
 
 @router.get("/search", response_model=SearchResponse)
 def search_problems(
-    q:          str = Query(..., min_length=3, description="Natural language query"),
+    q:          str = Query(..., min_length=3, max_length=256, description="Natural language query"),
     top_k:      int = Query(5, ge=1, le=20),
     difficulty: str | None = Query(None),
+    current_user: dict = Depends(get_current_user),
     db:         Database = Depends(get_db),
     chroma:     Chroma = Depends(get_chroma),
 ):
+    q = q.strip()
+    if len(q) < 3:
+        raise HTTPException(status_code=422, detail="Enter at least 3 search characters.")
+    reserve_problem_search(db, current_user["user_id"])
+
     where_filter = {"hint_stage": 0}
     if difficulty:
         where_filter["difficulty"] = difficulty.strip().lower()

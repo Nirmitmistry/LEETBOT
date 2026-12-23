@@ -117,4 +117,5 @@ app = CORSMiddleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Accept", "Authorization", "Content-Type"],
+    expose_headers=["Retry-After"],
 )

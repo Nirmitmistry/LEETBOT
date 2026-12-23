@@ -254,7 +254,7 @@ cd frontend && npm run dev
 | `POST` | `/auth/register` | — | Register, returns JWT |
 | `POST` | `/auth/login` | — | Login, returns JWT |
 | `GET` | `/problems` | — | Paginated problem list |
-| `GET` | `/problems/search` | — | Semantic search via Chroma |
+| `GET` | `/problems/search` | JWT | Problem search with a 3–256 character query, up to 10 requests per rolling minute and 100 per rolling 24 hours per account. Limit responses are `429` with `Retry-After`. |
 | `GET` | `/problems/{slug}` | — | Problem detail |
 | `POST` | `/sessions` | ✓ | Create or resume a hint session |
 | `GET` | `/sessions/me` | ✓ | All sessions for current user |
