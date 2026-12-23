@@ -60,7 +60,7 @@ class HintResponse(BaseModel):
 
 
 class ComplexityRequest(BaseModel):
-    code:     str = Field(..., min_length=10,
+    code:     str = Field(..., min_length=10, max_length=20000,
                           json_schema_extra={"example": "def twoSum(nums, target):\n    ..."})
     language: str = Field("python", json_schema_extra={"example": "python"})
 
