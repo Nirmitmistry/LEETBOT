@@ -1,18 +1,20 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getAllProblems, searchProblems } from '../api/problems';
 import './Problems.css';
 
 export default function Problems() {
   const { API, user } = useAuth();
-  const navigate = useNavigate();
   const [problems, setProblems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
+  const [searchLimited, setSearchLimited] = useState(false);
   const debounceRef = useRef(null);
+  const retryUntilRef = useRef(0);
+  const searchInputRef = useRef(null);
   const requestIdRef = useRef(0);
   const allProblemsRef = useRef([]);
 
@@ -47,6 +49,11 @@ export default function Problems() {
     fetchAllProblems();
   }, [API]);
 
+  useEffect(() => () => {
+    clearTimeout(debounceRef.current);
+    requestIdRef.current++;
+  }, []);
+
   // Client-side text filter fallback
   const filterLocally = useCallback((query) => {
     const q = query.toLowerCase();
@@ -62,40 +69,50 @@ export default function Problems() {
   // Debounced search — tries semantic search first, falls back to local filter
   const handleSearch = useCallback((query) => {
     setSearchQuery(query);
+    setSearchLimited(false);
 
-    if (debounceRef.current) clearTimeout(debounceRef.current);
+    clearTimeout(debounceRef.current);
+    const currentRequestId = ++requestIdRef.current;
+    const term = query.trim();
 
-    if (!query.trim() || query.trim().length < 3) {
-      // Restore full list instantly from cache
+    const limited = term.length >= 3 && Date.now() < retryUntilRef.current;
+    if (term.length < 3 || limited) {
       setSearching(false);
-      if (query.trim().length > 0) {
-        // 1-2 character partial query: quick local filter
-        setProblems(filterLocally(query.trim()));
-      } else {
-        setProblems(allProblemsRef.current);
-      }
+      setSearchLimited(limited);
+      setProblems(term ? filterLocally(term) : allProblemsRef.current);
       return;
     }
 
+    setSearching(true);
     debounceRef.current = setTimeout(async () => {
-      setSearching(true);
-      const currentRequestId = ++requestIdRef.current;
       try {
-        const res = await searchProblems(API, query.trim());
+        if (Date.now() < retryUntilRef.current) {
+          setSearchLimited(true);
+          setProblems(filterLocally(term));
+          return;
+        }
+
+        const res = await searchProblems(API, term);
         if (currentRequestId === requestIdRef.current) {
           const results = res.data.results || [];
           if (results.length > 0) {
             setProblems(results);
           } else {
             // Semantic search returned nothing — try local filter
-            setProblems(filterLocally(query.trim()));
+            setProblems(filterLocally(term));
           }
         }
       } catch (err) {
-        console.error('Search failed:', err);
+        if (err.response?.status === 429) {
+          const retryAfter = Number(err.response.headers?.['retry-after']) || 60;
+          retryUntilRef.current = Math.max(retryUntilRef.current, Date.now() + retryAfter * 1000);
+          if (currentRequestId === requestIdRef.current) setSearchLimited(true);
+        } else {
+          console.error('Search failed:', err);
+        }
         // Backend search failed — fall back to client-side filter
         if (currentRequestId === requestIdRef.current) {
-          setProblems(filterLocally(query.trim()));
+          setProblems(filterLocally(term));
         }
       } finally {
         if (currentRequestId === requestIdRef.current) {
@@ -104,11 +121,6 @@ export default function Problems() {
       }
     }, 400);
   }, [API, filterLocally]);
-
-  const handleRowClick = (problem) => {
-    sessionStorage.setItem('leetbot_active_problem', JSON.stringify(problem));
-    navigate('/chat', { state: { problemContext: problem } });
-  };
 
   const getDifficultyClass = (difficulty) => {
     switch (difficulty?.toLowerCase()) {
@@ -129,97 +141,108 @@ export default function Problems() {
   };
 
   return (
-    <div className="problems-container">
-      <div className="problems-content">
-        <div className="problems-header">
-          <h1>Problem Set</h1>
-          <p>Select a problem to start resolving it with our AI Assistant.</p>
-        </div>
+    <div className="workspace-page">
+      <header className="page-heading">
+        <h1 className="page-title">Problem Set</h1>
+        <p className="page-description">Find a practice problem and open it in the coding assistant.</p>
+      </header>
 
-        {/* Semantic Search Bar */}
-        <div className="search-bar-container">
-          <div className="search-bar-wrapper">
-            <svg className="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input
-              type="text"
-              className="search-input"
-              placeholder="Semantic search — e.g. 'two pointer sliding window', 'binary tree traversal'..."
-              value={searchQuery}
-              onChange={(e) => handleSearch(e.target.value)}
-            />
-            {searching && (
-              <div className="search-spinner"></div>
-            )}
-            {searchQuery && !searching && (
-              <button
-                className="search-clear-btn"
-                onClick={() => handleSearch('')}
-                title="Clear search"
-                aria-label="Clear search"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" width="14" height="14">
-                  <line x1="18" y1="6" x2="6" y2="18"></line>
-                  <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-              </button>
-            )}
-          </div>
-          {searchQuery.trim().length >= 3 && (
-            <p className="search-hint">
-              Showing semantic matches for "<strong>{searchQuery.trim()}</strong>"
-            </p>
+      {/* Semantic Search Bar */}
+      <div className="search-bar-container">
+        <div className="search-bar-wrapper">
+          <svg aria-hidden="true" className="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            ref={searchInputRef}
+            type="text"
+            className="search-input"
+            aria-label="Search problems"
+              placeholder="Search titles or topics"
+              maxLength={256}
+            value={searchQuery}
+            disabled={loading}
+            onChange={(e) => handleSearch(e.target.value)}
+          />
+          {searching && (
+            <div className="search-spinner" aria-hidden="true"></div>
+          )}
+          {searchQuery && (
+            <button
+              className="search-clear-btn"
+              onClick={() => {
+                handleSearch('');
+                searchInputRef.current?.focus();
+              }}
+              title="Clear search"
+              aria-label="Clear search"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" width="14" height="14">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
           )}
         </div>
-
-        {error && (
-          <div className="error-state">
-            <p>{error}</p>
-          </div>
+        {!loading && (
+          <p className="search-hint" role="status">
+            {searching
+              ? 'Searching…'
+                : `${problems.length} ${problems.length === 1 ? 'problem' : 'problems'}${searchQuery.trim() ? ' found' : ''}`}
+              {searchLimited && ' · Search limit reached. Showing local matches.'}
+          </p>
         )}
+      </div>
 
-        <div className="problems-table-container">
-          {loading ? (
-            <div className="loading-state">
-              <div className="spinner"></div>
-              <p>Loading problems...</p>
-            </div>
-          ) : (
-            <table className="problems-table">
-              <thead>
-                <tr>
-                  <th className="status-col">Status</th>
-                  <th>Title</th>
-                  <th>Difficulty</th>
-                  <th>Acceptance</th>
-                </tr>
-              </thead>
-              <tbody>
-                {problems.length > 0 ? (
-                  problems.map((prob) => {
-                    const status = getStatus(prob.slug);
-                    return (
+      {error && (
+        <div className="error-state" role="alert">
+          <p>{error}</p>
+        </div>
+      )}
+
+      <div className="problems-table-container">
+        {loading ? (
+          <div className="loading-state" role="status">
+            <div className="spinner" aria-hidden="true"></div>
+            <p>Loading problems...</p>
+          </div>
+        ) : (
+          <table className="problems-table" aria-label="Practice problems" aria-busy={searching}>
+            <thead>
+              <tr>
+                <th scope="col" className="status-col">Status</th>
+                <th scope="col">Title</th>
+                <th scope="col" className="difficulty-col">Difficulty</th>
+                <th scope="col" className="acceptance-col">Acceptance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {problems.length > 0 ? (
+                problems.map((prob) => {
+                  const status = getStatus(prob.slug);
+                  return (
                     <tr
                       key={prob.slug || prob.title}
                       className="problem-row"
-                      onClick={() => handleRowClick(prob)}
                     >
                       <td className="status-col">
                         {status === 'solved' && (
-                          <span className="status-icon status-solved" title="Solved">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" width="16" height="16"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                          <span className="status-icon status-solved" role="img" aria-label="Solved" title="Solved">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" width="16" height="16"><polyline points="20 6 9 17 4 12"></polyline></svg>
                           </span>
                         )}
                         {status === 'attempted' && (
-                          <span className="status-icon status-attempted" title="Attempted">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="16" height="16"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                          <span className="status-icon status-attempted" role="img" aria-label="Attempted" title="Attempted">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="16" height="16"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                           </span>
                         )}
+                        {!status && <span className="status-icon" role="img" aria-label="Unattempted" title="Unattempted">—</span>}
                       </td>
                       <td>
-                        <div className="problem-title">{prob.title}</div>
+                        <Link className="problem-title" to="/chat" state={{ problemContext: prob }}>
+                          {prob.title}
+                        </Link>
                       </td>
                       <td>
                         <span className={`diff-badge ${getDifficultyClass(prob.difficulty)}`}>
@@ -232,19 +255,18 @@ export default function Problems() {
                         </span>
                       </td>
                     </tr>
-                    );
-                  })
-                ) : (
-                  <tr>
-                    <td colSpan="4" style={{ textAlign: 'center', padding: '2rem', color: '#9ca3af' }}>
-                      {searchQuery.trim().length >= 3 ? 'No matching problems found.' : 'No problems found.'}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          )}
-        </div>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan="4" className="problems-empty">
+                    {searchQuery.trim() ? 'No matching problems found.' : 'No problems found.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );

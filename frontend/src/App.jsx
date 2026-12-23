@@ -15,7 +15,17 @@ const App = () => {
   return (
     <BrowserRouter>
       <AppProvider>
-        <Toaster position="top-right" />
+        <Toaster
+          position="top-right"
+          containerClassName="app-toasts"
+          toastOptions={{
+            style: {
+              background: 'var(--bg-secondary)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border)',
+            },
+          }}
+        />
         <Routes>
           {/* Public Routes */}
           <Route path="/login" element={<Login />} />

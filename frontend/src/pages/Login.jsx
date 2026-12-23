@@ -31,31 +31,7 @@ export default function Login() {
   };
 
   return (
-    <div className="auth-page">
-      {/* Animated background particles */}
-      <div className="auth-bg">
-        <div className="auth-grid" />
-        <div className="auth-glow auth-glow--1" />
-        <div className="auth-glow auth-glow--2" />
-        <div className="auth-glow auth-glow--3" />
-        {/* Floating code snippets */}
-        <div className="floating-code floating-code--1">
-          <span className="code-keyword">def</span> <span className="code-fn">twoSum</span>(nums, target):
-        </div>
-        <div className="floating-code floating-code--2">
-          <span className="code-keyword">for</span> i <span className="code-keyword">in</span> range(n):
-        </div>
-        <div className="floating-code floating-code--3">
-          <span className="code-keyword">return</span> dp[n]
-        </div>
-        <div className="floating-code floating-code--4">
-          left, right = <span className="code-num">0</span>, len(s)
-        </div>
-        <div className="floating-code floating-code--5">
-          node = node.<span className="code-fn">next</span>
-        </div>
-      </div>
-
+    <main className="auth-page">
       <div className="auth-container">
         {/* Left branding panel */}
         <div className="auth-brand">
@@ -67,10 +43,10 @@ export default function Login() {
                   <path d="M20.437 11.662l-4.332-4.363c-1.07-1.07-2.496-1.593-3.849-1.593s-2.779.523-3.849 1.593L5.71 9.906c-.515.514-.497 1.365.038 1.9s1.387.553 1.9.038l2.697-2.607c.467-.467 1.111-.662 1.823-.662s1.357.195 1.824.662l4.332 4.363c.467.467.702 1.15.702 1.863s-.235 1.357-.702 1.824l-4.319 4.38c-.467.467-1.125.645-1.837.645s-1.357-.195-1.823-.662l-2.697-2.606c-.514-.515-1.365-.497-1.9.038-.536.536-.553 1.387-.039 1.901l2.609 2.636a5.055 5.055 0 003.849 1.593 5.073 5.073 0 003.849-1.593l4.306-4.38c.467-.466.679-1.122.679-1.832s-.195-1.394-.662-1.86z" fill="#B3B3B3"/>
                 </svg>
               </div>
-              <h1 className="auth-logo__text">
+              <p className="auth-logo__text">
                 <span className="auth-logo__leet">Leet</span>
                 <span className="auth-logo__bot">Bot</span>
-              </h1>
+              </p>
             </div>
 
             <p className="auth-brand__tagline">
@@ -87,10 +63,6 @@ export default function Login() {
                 <span className="auth-stat__number">AI</span>
                 <span className="auth-stat__label">Powered Hints</span>
               </div>
-              <div className="auth-stat">
-                <span className="auth-stat__number">∞</span>
-                <span className="auth-stat__label">Practice</span>
-              </div>
             </div>
 
             <div className="auth-brand__terminal">
@@ -102,7 +74,7 @@ export default function Login() {
               <div className="terminal-body">
                 <div className="terminal-line">
                   <span className="terminal-prompt">$</span>
-                  <span className="terminal-text typing-animation">leetbot solve --hint "Two Sum"</span>
+                  <span className="terminal-text">leetbot solve --hint "Two Sum"</span>
                 </div>
                 <div className="terminal-line terminal-line--output">
                   <span className="terminal-output">Use a hash map for O(n) time complexity</span>
@@ -116,8 +88,8 @@ export default function Login() {
         <div className="auth-form-panel">
           <div className="auth-form-wrapper">
             <div className="auth-form-header">
-              <h2 className="auth-form-title">Welcome Back</h2>
-              <p className="auth-form-subtitle">Sign in to continue your coding journey</p>
+              <h1 className="page-title">Welcome back</h1>
+              <p className="page-description">Sign in to access your LeetBot workspace.</p>
             </div>
 
             <form onSubmit={handleSubmit} className="auth-form" id="login-form">
@@ -130,6 +102,8 @@ export default function Login() {
                   </svg>
                   <input
                     id="login-email"
+                    aria-invalid={Boolean(errors.email)}
+                    aria-describedby={errors.email ? 'login-email-error' : undefined}
                     type="email"
                     placeholder="you@example.com"
                     value={form.email}
@@ -138,7 +112,7 @@ export default function Login() {
                     autoComplete="email"
                   />
                 </div>
-                {errors.email && <span className="auth-error">{errors.email}</span>}
+                {errors.email && <span id="login-email-error" className="auth-error" role="alert">{errors.email}</span>}
               </div>
 
               <div className="auth-field">
@@ -149,6 +123,8 @@ export default function Login() {
                   </svg>
                   <input
                     id="login-password"
+                    aria-invalid={Boolean(errors.password)}
+                    aria-describedby={errors.password ? 'login-password-error' : undefined}
                     type="password"
                     placeholder="••••••••"
                     value={form.password}
@@ -157,7 +133,7 @@ export default function Login() {
                     autoComplete="current-password"
                   />
                 </div>
-                {errors.password && <span className="auth-error">{errors.password}</span>}
+                {errors.password && <span id="login-password-error" className="auth-error" role="alert">{errors.password}</span>}
               </div>
 
               <button
@@ -167,7 +143,7 @@ export default function Login() {
                 id="login-submit"
               >
                 {loading ? (
-                  <span className="auth-spinner" />
+                  <>Signing in<span className="auth-spinner" aria-hidden="true" /></>
                 ) : (
                   <>
                     Sign In
@@ -178,10 +154,6 @@ export default function Login() {
                 )}
               </button>
             </form>
-
-            <div className="auth-divider">
-              <span>or</span>
-            </div>
 
             <p className="auth-switch">
               Don't have an account?{' '}
@@ -195,6 +167,6 @@ export default function Login() {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

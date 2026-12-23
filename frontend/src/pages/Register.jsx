@@ -46,31 +46,7 @@ export default function Register() {
   };
 
   return (
-    <div className="auth-page">
-      {/* Animated background particles */}
-      <div className="auth-bg">
-        <div className="auth-grid" />
-        <div className="auth-glow auth-glow--1" />
-        <div className="auth-glow auth-glow--2" />
-        <div className="auth-glow auth-glow--3" />
-        {/* Floating code snippets */}
-        <div className="floating-code floating-code--1">
-          <span className="code-keyword">class</span> <span className="code-fn">Solution</span>:
-        </div>
-        <div className="floating-code floating-code--2">
-          <span className="code-keyword">if</span> root <span className="code-keyword">is</span> None:
-        </div>
-        <div className="floating-code floating-code--3">
-          stack.<span className="code-fn">append</span>(node)
-        </div>
-        <div className="floating-code floating-code--4">
-          <span className="code-keyword">while</span> queue:
-        </div>
-        <div className="floating-code floating-code--5">
-          memo[key] = result
-        </div>
-      </div>
-
+    <main className="auth-page">
       <div className="auth-container">
         {/* Left branding panel */}
         <div className="auth-brand">
@@ -82,10 +58,10 @@ export default function Register() {
                   <path d="M20.437 11.662l-4.332-4.363c-1.07-1.07-2.496-1.593-3.849-1.593s-2.779.523-3.849 1.593L5.71 9.906c-.515.514-.497 1.365.038 1.9s1.387.553 1.9.038l2.697-2.607c.467-.467 1.111-.662 1.823-.662s1.357.195 1.824.662l4.332 4.363c.467.467.702 1.15.702 1.863s-.235 1.357-.702 1.824l-4.319 4.38c-.467.467-1.125.645-1.837.645s-1.357-.195-1.823-.662l-2.697-2.606c-.514-.515-1.365-.497-1.9.038-.536.536-.553 1.387-.039 1.901l2.609 2.636a5.055 5.055 0 003.849 1.593 5.073 5.073 0 003.849-1.593l4.306-4.38c.467-.466.679-1.122.679-1.832s-.195-1.394-.662-1.86z" fill="#B3B3B3"/>
                 </svg>
               </div>
-              <h1 className="auth-logo__text">
+              <p className="auth-logo__text">
                 <span className="auth-logo__leet">Leet</span>
                 <span className="auth-logo__bot">Bot</span>
-              </h1>
+              </p>
             </div>
 
             <p className="auth-brand__tagline">
@@ -129,8 +105,8 @@ export default function Register() {
         <div className="auth-form-panel">
           <div className="auth-form-wrapper">
             <div className="auth-form-header">
-              <h2 className="auth-form-title">Create Account</h2>
-              <p className="auth-form-subtitle">Join thousands of coders leveling up</p>
+              <h1 className="page-title">Create an account</h1>
+              <p className="page-description">Save your practice progress and get help as you solve problems.</p>
             </div>
 
             <form onSubmit={handleSubmit} className="auth-form" id="register-form">
@@ -142,6 +118,8 @@ export default function Register() {
                   </svg>
                   <input
                     id="reg-username"
+                    aria-invalid={Boolean(errors.username)}
+                    aria-describedby={errors.username ? 'reg-username-error' : undefined}
                     type="text"
                     placeholder="leetcoder42"
                     value={form.username}
@@ -150,7 +128,7 @@ export default function Register() {
                     autoComplete="username"
                   />
                 </div>
-                {errors.username && <span className="auth-error">{errors.username}</span>}
+                {errors.username && <span id="reg-username-error" className="auth-error" role="alert">{errors.username}</span>}
               </div>
 
               <div className="auth-field">
@@ -162,6 +140,8 @@ export default function Register() {
                   </svg>
                   <input
                     id="reg-email"
+                    aria-invalid={Boolean(errors.email)}
+                    aria-describedby={errors.email ? 'reg-email-error' : undefined}
                     type="email"
                     placeholder="you@example.com"
                     value={form.email}
@@ -170,7 +150,7 @@ export default function Register() {
                     autoComplete="email"
                   />
                 </div>
-                {errors.email && <span className="auth-error">{errors.email}</span>}
+                {errors.email && <span id="reg-email-error" className="auth-error" role="alert">{errors.email}</span>}
               </div>
 
               <div className="auth-field">
@@ -181,6 +161,8 @@ export default function Register() {
                   </svg>
                   <input
                     id="reg-password"
+                    aria-invalid={Boolean(errors.password)}
+                    aria-describedby={errors.password ? 'reg-password-error' : undefined}
                     type="password"
                     placeholder="••••••••"
                     value={form.password}
@@ -189,7 +171,7 @@ export default function Register() {
                     autoComplete="new-password"
                   />
                 </div>
-                {errors.password && <span className="auth-error">{errors.password}</span>}
+                {errors.password && <span id="reg-password-error" className="auth-error" role="alert">{errors.password}</span>}
               </div>
 
               <div className="auth-field">
@@ -200,6 +182,8 @@ export default function Register() {
                   </svg>
                   <input
                     id="reg-confirm"
+                    aria-invalid={Boolean(errors.confirmPassword)}
+                    aria-describedby={errors.confirmPassword ? 'reg-confirm-error' : undefined}
                     type="password"
                     placeholder="••••••••"
                     value={form.confirmPassword}
@@ -208,7 +192,7 @@ export default function Register() {
                     autoComplete="new-password"
                   />
                 </div>
-                {errors.confirmPassword && <span className="auth-error">{errors.confirmPassword}</span>}
+                {errors.confirmPassword && <span id="reg-confirm-error" className="auth-error" role="alert">{errors.confirmPassword}</span>}
               </div>
 
               <button
@@ -218,7 +202,7 @@ export default function Register() {
                 id="register-submit"
               >
                 {loading ? (
-                  <span className="auth-spinner" />
+                  <>Creating account<span className="auth-spinner" aria-hidden="true" /></>
                 ) : (
                   <>
                     Create Account
@@ -229,10 +213,6 @@ export default function Register() {
                 )}
               </button>
             </form>
-
-            <div className="auth-divider">
-              <span>or</span>
-            </div>
 
             <p className="auth-switch">
               Already have an account?{' '}
@@ -246,6 +226,6 @@ export default function Register() {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

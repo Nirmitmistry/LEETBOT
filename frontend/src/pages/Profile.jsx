@@ -46,16 +46,16 @@ export default function Profile() {
   };
 
   return (
-    <div className="profile-container">
+    <div className="workspace-page profile-container">
       <div className="profile-content">
-        <div className="profile-header">
-          <h1>Profile</h1>
-          <p>Manage your account and track your progress.</p>
-        </div>
+        <header className="page-heading">
+          <h1 className="page-title">Profile</h1>
+          <p className="page-description">Manage your account and practice preferences.</p>
+        </header>
 
         <div className="profile-card">
           <div className="profile-avatar-section">
-            <div className="profile-avatar">{initials}</div>
+            <div className="profile-avatar" aria-hidden="true">{initials}</div>
             <div className="profile-identity">
               <h2>{user?.username || 'User'}</h2>
               <p>{user?.email || ''}</p>
@@ -78,20 +78,25 @@ export default function Profile() {
           </div>
         </div>
 
-        <div className="profile-card">
+        <form className="profile-card" onSubmit={(event) => {
+          event.preventDefault();
+          if (editing && !saving) handleSave();
+        }}>
           <div className="profile-card-header">
-            <h3>Account Settings</h3>
+            <h2>Account Settings</h2>
             {!editing && (
-              <button className="profile-edit-btn" onClick={() => setEditing(true)}>Edit</button>
+              <button type="button" className="profile-edit-btn" onClick={() => setEditing(true)}>Edit</button>
             )}
           </div>
 
           <div className="profile-fields">
             <div className="profile-field">
-              <label>Username</label>
+              {editing ? <label htmlFor="profile-username">Username</label> : <span className="profile-field-label">Username</span>}
               {editing ? (
                 <input
+                  id="profile-username"
                   type="text"
+                  autoComplete="username"
                   value={form.username}
                   onChange={(e) => setForm({ ...form, username: e.target.value })}
                   className="profile-input"
@@ -102,14 +107,15 @@ export default function Profile() {
             </div>
 
             <div className="profile-field">
-              <label>Email</label>
+              <span className="profile-field-label">Email</span>
               <span className="profile-field-value">{user?.email}</span>
             </div>
 
             <div className="profile-field">
-              <label>Preferred Difficulty</label>
+              {editing ? <label htmlFor="profile-difficulty">Preferred Difficulty</label> : <span className="profile-field-label">Preferred Difficulty</span>}
               {editing ? (
                 <select
+                  id="profile-difficulty"
                   value={form.preferred_difficulty}
                   onChange={(e) => setForm({ ...form, preferred_difficulty: e.target.value })}
                   className="profile-input"
@@ -131,15 +137,15 @@ export default function Profile() {
 
           {editing && (
             <div className="profile-actions">
-              <button className="profile-save-btn" onClick={handleSave} disabled={saving}>
+              <button type="submit" className="profile-save-btn" disabled={saving}>
                 {saving ? 'Saving...' : 'Save Changes'}
               </button>
-              <button className="profile-cancel-btn" onClick={() => { setEditing(false); setForm({ username: user?.username || '', preferred_difficulty: user?.preferred_difficulty || '' }); }}>
+              <button type="button" className="profile-cancel-btn" disabled={saving} onClick={() => { setEditing(false); setForm({ username: user?.username || '', preferred_difficulty: user?.preferred_difficulty || '' }); }}>
                 Cancel
               </button>
             </div>
           )}
-        </div>
+        </form>
       </div>
     </div>
   );
